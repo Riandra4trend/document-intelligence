@@ -86,6 +86,7 @@ class Transcript:
     label: str | None
     method: ExtractionMethod
     warnings: list[str] = field(default_factory=list)
+    unconfirmed_numbers: list[str] = field(default_factory=list)
 
     @property
     def is_empty(self) -> bool:
@@ -173,6 +174,7 @@ class VisionTranscriber:
             return Transcript(text="", label=None, method=self.method)
         text = render_transcription(transcription)
         warnings = [f"Illegible: {item}" for item in transcription.illegible]
+        unconfirmed: list[str] = []
         if self._ocr is not None:
             unconfirmed = _unconfirmed_numbers(
                 text, "\n".join(self._ocr.read_rows(region.png)), context
@@ -182,7 +184,11 @@ class VisionTranscriber:
                     "Numbers not confirmed by OCR cross-check: " + ", ".join(unconfirmed)
                 )
         return Transcript(
-            text=text, label=transcription.title or None, method=self.method, warnings=warnings
+            text=text,
+            label=transcription.title or None,
+            method=self.method,
+            warnings=warnings,
+            unconfirmed_numbers=unconfirmed,
         )
 
     def _cached_or_fresh(self, region: VisualRegion, context: str) -> FigureTranscription:

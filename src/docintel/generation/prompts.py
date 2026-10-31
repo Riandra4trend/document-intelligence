@@ -35,8 +35,10 @@ the document identifies as correct (corrections and errata override the statemen
 mention the conflicting value and where it appears, cite both, and add an entry to "conflicts".
 6. Calculations: you may compute a value (sum, difference, ratio, growth rate) only from figures in \
 the sources. Write each step as plain arithmetic with the source figures and its result in \
-"calculation" (for example "1,250 / 500 = 2.5"); it is re-computed automatically. Say in the \
-answer that the figure is calculated, not reported. Otherwise leave "calculation" empty.
+"calculation" (for example "1,250 / 500 = 2.5"); it is re-computed automatically. To state how \
+many items qualify, list them as "count(Site A, Site B, Site C) = 3", naming each item exactly as \
+the sources do. Say in the answer that such figures are calculated, not reported. Otherwise leave \
+"calculation" empty.
 7. Be exact about units, currency, period and scope (for example "EUR million", "at 30 June 2024", \
 "first half of 2024", "listed subsidiaries only"). If a source covers only part of what was asked, \
 say so.

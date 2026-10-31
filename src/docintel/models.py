@@ -46,6 +46,8 @@ class Element(BaseModel):
     text: str
     bbox: BBox | None = None
     warnings: list[str] = Field(default_factory=list)
+    # Numbers a vision model read from an image that the OCR cross-check did not see.
+    unconfirmed_numbers: list[str] = Field(default_factory=list)
 
 
 class Chunk(BaseModel):
@@ -62,6 +64,7 @@ class Chunk(BaseModel):
     text: str
     bbox: BBox | None = None
     element_ids: list[str]
+    unconfirmed_numbers: list[str] = Field(default_factory=list)
 
     @property
     def context_header(self) -> str:
@@ -72,6 +75,14 @@ class Chunk(BaseModel):
     @property
     def search_text(self) -> str:
         return f"{self.context_header}\n{self.text}"
+
+    @property
+    def evidence_text(self) -> str:
+        """What a citation may legitimately rely on: the document's own words (title, section,
+        label, content), without the generated page header whose page number is not evidence."""
+        return "\n".join(
+            part for part in (self.doc_title, self.section, self.label, self.text) if part
+        )
 
 
 class TokenUsage(BaseModel):

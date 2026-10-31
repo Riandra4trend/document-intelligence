@@ -53,8 +53,9 @@ def test_tables_and_figures_stay_separate_from_prose() -> None:
 
 
 def test_large_table_splits_by_rows_and_repeats_note_and_header() -> None:
+    note = "Note from the report text: Only major sites are listed."
     rows = "\n".join(f"| site-{i} | {i}% |" for i in range(200))
-    text = f"Note (page 7): Only major sites are listed.\n\n| Code | Util |\n| --- | --- |\n{rows}"
+    text = f"{note}\n\n| Code | Util |\n| --- | --- |\n{rows}"
     chunks = build_chunks(
         [_element(1, text, kind=ContentKind.TABLE, label="Table 2. Sites")],
         doc_title="Doc",
@@ -62,7 +63,7 @@ def test_large_table_splits_by_rows_and_repeats_note_and_header() -> None:
     )
     assert len(chunks) > 1
     for chunk in chunks:
-        assert chunk.text.startswith("Note (page 7): Only major sites are listed.")
+        assert chunk.text.startswith(note)
         assert "| Code | Util |" in chunk.text
     all_rows = "".join(chunk.text for chunk in chunks)
     assert all(f"| site-{i} |" in all_rows for i in range(200))

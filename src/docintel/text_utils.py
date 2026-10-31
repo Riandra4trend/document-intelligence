@@ -21,6 +21,10 @@ _NUMBER_WORDS = {
     )
 }  # fmt: skip
 _NUMBER_OR_WORD = re.compile(rf"{_NUMBER}|\b(?P<word>{'|'.join(_NUMBER_WORDS)})\b", re.IGNORECASE)
+_LOOSE_NUMBER = r"(?<![\d.,])\d{1,3}(?:,\d{3})+(?:\.\d+)?|(?<![\d.,])\d+(?:\.\d+)?"
+_LOOSE_NUMBER_OR_WORD = re.compile(
+    rf"{_LOOSE_NUMBER}|\b(?P<word>{'|'.join(_NUMBER_WORDS)})\b", re.IGNORECASE
+)
 _WHITESPACE = re.compile(r"\s+")
 _MATCHING_TRANSLATION = {
     ord("|"): " ",  # table cell separators
@@ -41,19 +45,23 @@ def canonical_number(token: str) -> str:
     """Render a numeric token canonically so "8,420", "8420" and "8420.00" compare equal."""
     try:
         value = Decimal(token.replace(",", ""))
-    except InvalidOperation:
-        return token
-    if value == value.to_integral_value():
-        return str(value.quantize(Decimal(1)))
-    return format(value.normalize(), "f")
+        if value == value.to_integral_value():
+            return str(value.quantize(Decimal(1)))
+        return format(value.normalize(), "f")
+    except InvalidOperation:  # e.g. a 40-digit identifier: keep it as written
+        return token.replace(",", "")
 
 
-def extract_numbers(text: str) -> list[str]:
+def extract_numbers(text: str, *, loose: bool = False) -> list[str]:
     """Canonical forms of every number in ``text``, in order of appearance, including number words
     from two to twenty ("four new facilities" -> "4"). "One" and "zero" are left out on purpose: they
-    are too common in ordinary prose to be treated as figures."""
+    are too common in ordinary prose to be treated as figures.
+
+    By default a number glued to a preceding letter ("Q4", "CO2e") is a label, not a figure. With
+    ``loose`` it counts too: use that for *evidence*, where OCR glues words to numbers
+    ("exclude7%VAT"), never for the claims being checked."""
     numbers: list[str] = []
-    for match in _NUMBER_OR_WORD.finditer(text):
+    for match in (_LOOSE_NUMBER_OR_WORD if loose else _NUMBER_OR_WORD).finditer(text):
         word = match.group("word")
         numbers.append(
             str(_NUMBER_WORDS[word.lower()]) if word else canonical_number(match.group())

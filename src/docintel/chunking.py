@@ -118,6 +118,9 @@ def _make_chunk(doc_title: str, elements: Sequence[Element], text: str, index: i
         text=text,
         bbox=_union([element.bbox for element in elements if element.bbox is not None]),
         element_ids=[element.element_id for element in elements],
+        unconfirmed_numbers=list(
+            dict.fromkeys(number for element in elements for number in element.unconfirmed_numbers)
+        ),
     )
 
 

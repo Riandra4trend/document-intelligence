@@ -57,7 +57,9 @@ def test_tables_are_clean_captioned_and_continued(text_only: IngestedDocument) -
         "| ID-CBT | Cibitung, Bekasi | Indonesia | Cold chain | 21,000 | 96% | 2019 |"
         in continued.text
     )
-    assert continued.text.startswith("Note (page 7): At the end of 2025 we operated 37 warehouses.")
+    assert continued.text.startswith(
+        "Note from the report text: At the end of 2025 we operated 37 warehouses."
+    )
 
 
 def test_sections_follow_headings(text_only: IngestedDocument) -> None:

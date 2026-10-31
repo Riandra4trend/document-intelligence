@@ -380,6 +380,7 @@ def _build_elements(
                     text=transcript.text,
                     bbox=_bbox(item.rect),
                     warnings=transcript.warnings,
+                    unconfirmed_numbers=transcript.unconfirmed_numbers,
                 )
             )
     return elements, warnings
@@ -443,7 +444,7 @@ def _with_scope_note(table: Element, elements: Sequence[Element]) -> Element:
     )
     if note is None:
         return table
-    prefix = f"Note (page {note.page}): {note.text[:_SCOPE_NOTE_MAX_CHARS]}"
+    prefix = f"Note from the report text: {note.text[:_SCOPE_NOTE_MAX_CHARS]}"
     return table.model_copy(update={"text": f"{prefix}\n\n{table.text}"})
 
 
