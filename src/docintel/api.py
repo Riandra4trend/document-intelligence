@@ -8,22 +8,34 @@ from __future__ import annotations
 
 import re
 import tempfile
-from collections.abc import Callable
 from pathlib import Path
 
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
 from docintel.config import Settings
-from docintel.ingestion import IngestionError
-from docintel.llm import LLMError
+from docintel.errors import (
+    ConfigurationError,
+    DocIntelError,
+    DocumentNotFoundError,
+    IngestionError,
+    InvalidRequestError,
+    LLMError,
+)
 from docintel.models import Answer, ConversationTurn, DocumentRecord
-from docintel.service import ConfigurationError, DocIntel
-from docintel.store import DocumentNotFoundError
+from docintel.service import PAGE_RENDER_DPI, DocIntel
 
 _MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 _INDEX_HTML = Path(__file__).parent / "web" / "index.html"
+# Only expected failures get a status of their own; anything else is a bug and stays a logged 500.
+_ERROR_STATUS: dict[type[DocIntelError], int] = {
+    DocumentNotFoundError: 404,
+    InvalidRequestError: 400,
+    IngestionError: 422,
+    ConfigurationError: 503,
+    LLMError: 502,
+}
 
 
 class AskRequest(BaseModel):
@@ -36,15 +48,13 @@ def create_app(service: DocIntel | None = None) -> FastAPI:
     docintel = service or DocIntel(Settings())
     app = FastAPI(title="docintel", summary="Grounded Q&A over PDF reports", version="0.1.0")
 
-    _register_error(app, DocumentNotFoundError, 404, lambda exc: f"Unknown document {exc}.")
-    _register_error(app, IngestionError, 422, str)
-    _register_error(app, ValueError, 400, str)
-    _register_error(app, ConfigurationError, 503, str)
-    _register_error(app, LLMError, 502, str)
+    for error, status in _ERROR_STATUS.items():
+        _register_error(app, error, status)
 
     @app.get("/", include_in_schema=False)
-    def index() -> FileResponse:
-        return FileResponse(_INDEX_HTML, media_type="text/html")
+    def index() -> HTMLResponse:
+        html = _INDEX_HTML.read_text(encoding="utf-8")
+        return HTMLResponse(html.replace("__PAGE_RENDER_DPI__", str(PAGE_RENDER_DPI)))
 
     @app.get("/healthz")
     def health() -> dict[str, object]:
@@ -84,10 +94,8 @@ def create_app(service: DocIntel | None = None) -> FastAPI:
     return app
 
 
-def _register_error(
-    app: FastAPI, error: type[Exception], status: int, message: Callable[[Exception], str]
-) -> None:
+def _register_error(app: FastAPI, error: type[DocIntelError], status: int) -> None:
     async def handler(_: Request, exc: Exception) -> JSONResponse:
-        return JSONResponse(status_code=status, content={"detail": message(exc)})
+        return JSONResponse(status_code=status, content={"detail": str(exc)})
 
     app.add_exception_handler(error, handler)

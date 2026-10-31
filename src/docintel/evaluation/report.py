@@ -6,9 +6,14 @@ import statistics
 from collections import defaultdict
 from collections.abc import Callable, Sequence
 
-from pydantic import BaseModel
-
-from docintel.evaluation.runner import K_VALUES, CaseResult, CoverageRow, RetrievalRow
+from docintel.evaluation.results import (
+    K_VALUES,
+    CaseResult,
+    CoverageRow,
+    EvaluationRun,
+    RetrievalRow,
+    RunInfo,
+)
 
 _CATEGORY_ORDER = (
     "prose",
@@ -24,41 +29,40 @@ _CATEGORY_ORDER = (
     "unanswerable",
 )
 _ARM_TITLES = {"rag": "RAG (production)", "full": "Full document in context"}
+_Metric = tuple[str, Callable[[list[CaseResult]], str]]
 
 
-class RunInfo(BaseModel):
-    started_at: str
-    document: str
-    questions: int
-    answer_model: str | None
-    retrieval_mode: str
-    top_k: int
-    runs: int
-    embedding_model: str
-    reranker_model: str
-
-
-def render_report(
-    info: RunInfo,
-    coverage: Sequence[CoverageRow],
-    retrieval: Sequence[RetrievalRow],
-    results: Sequence[CaseResult],
-) -> str:
-    sections = [_header(info), _coverage_table(coverage), _retrieval_table(retrieval, info.top_k)]
-    if results:
-        sections += [_answer_summary(results, info.runs), _case_table(results), _failures(results)]
+def render_report(run: EvaluationRun) -> str:
+    sections = [
+        _header(run.info),
+        _coverage_table(run.coverage),
+        _retrieval_table(run.retrieval, run.info.top_k),
+    ]
+    if run.results:
+        sections += [
+            _answer_summary(run.results, run.info.runs),
+            _case_table(run.results),
+            _failures(run.results),
+        ]
     else:
-        sections.append("## 3. Answer quality\n\nNot run (no API key, or `--retrieval-only`).")
+        sections.append("## 3. Answer quality\n\nNot run in this report (see notes).")
+    if run.notes:
+        sections.append("## Notes\n\n" + "\n".join(f"- {note}" for note in run.notes))
     return "\n\n".join(sections) + "\n"
 
 
 def _header(info: RunInfo) -> str:
+    answering = (
+        f"Answer model: `{info.answer_model}` on the `{info.answer_profile}` index"
+        if info.answer_model
+        else "Answers: not run"
+    )
     return (
         "# Evaluation results\n\n"
         f"Generated {info.started_at} by `docintel eval` · document: {info.document} · "
         f"{info.questions} questions  \n"
-        f"Answer model: `{info.answer_model or 'n/a'}` · retrieval: `{info.retrieval_mode}`, "
-        f"top-{info.top_k} plus table siblings and errata · runs per arm: {info.runs} · "
+        f"{answering} · retrieval: `{info.retrieval_mode}`, top-{info.top_k} plus table siblings, "
+        f"tables beside prose and errata · runs per arm: {info.runs} · "
         f"embeddings: `{info.embedding_model}` · reranker: `{info.reranker_model}`"
     )
 
@@ -89,17 +93,17 @@ def _retrieval_table(rows: Sequence[RetrievalRow], top_k: int) -> str:
         "Evidence is matched at chunk level (the right page with the wrong passage earns nothing). "
         "Hit@k: a chunk holding evidence is among the top k. MRR: reciprocal rank of the first such "
         f"chunk. Context recall: share of all evidence groups in what the model sees (top-{top_k} "
-        "plus table siblings and errata). *Paraphrased* rows ask the same questions in an analyst's "
-        "own words, avoiding the report's vocabulary.",
+        "plus the deterministic additions). *Paraphrased* rows ask the questions that have a "
+        "paraphrase in an analyst's own words, avoiding the report's vocabulary.",
         "",
-        f"| Profile | Questions | Mode | {header_k} | MRR | Context recall | p50 latency "
+        f"| Profile | Questions (n) | Mode | {header_k} | MRR | Context recall | p50 latency "
         "| Missing from context |",
         "|---|---|---|" + "---|" * (len(K_VALUES) + 4),
     ]
     for row in rows:
         hits = " | ".join(f"{row.hit_at[k]:.2f}" for k in K_VALUES)
         lines.append(
-            f"| {row.profile} | {row.questions} | {row.mode} | {hits} | {row.mrr:.2f} "
+            f"| {row.profile} | {row.questions} ({row.cases}) | {row.mode} | {hits} | {row.mrr:.2f} "
             f"| {row.context_recall:.2f} | {row.p50_latency_ms:.0f} ms | "
             f"{', '.join(row.misses) or '-'} |"
         )
@@ -108,27 +112,32 @@ def _retrieval_table(rows: Sequence[RetrievalRow], top_k: int) -> str:
 
 def _answer_summary(results: Sequence[CaseResult], runs: int) -> str:
     arms = list(dict.fromkeys(result.arm for result in results))
-    metric_rows: list[tuple[str, Callable[[list[CaseResult]], str]]] = [
+    metrics: list[_Metric] = [
         (
             "Correct, deterministic check (answerable)",
             lambda rs: _per_run(rs, runs, _answerable, lambda r: r.correct),
         ),
         (
-            "Correct refusal or partial answer (should not answer)",
+            "Correct refusal or partial answer, nothing invented (should not answer)",
             lambda rs: _per_run(rs, runs, _should_not_answer, lambda r: r.correct),
         ),
-        (
-            "LLM judge: correct (all questions)",
-            lambda rs: _per_run(rs, runs, _all, lambda r: r.judge_verdict == "correct"),
-        ),
-        (
-            "Judge agrees with deterministic check",
-            lambda rs: _per_run(
-                rs, runs, _all, lambda r: (r.judge_verdict == "correct") == r.correct
+    ]
+    if any(result.judge_verdict for result in results):
+        metrics += [
+            (
+                "LLM judge: correct (all questions)",
+                lambda rs: _per_run(rs, runs, _all, lambda r: r.judge_verdict == "correct"),
             ),
-        ),
+            (
+                "Judge agrees with deterministic check",
+                lambda rs: _per_run(
+                    rs, runs, _all, lambda r: (r.judge_verdict == "correct") == r.correct
+                ),
+            ),
+        ]
+    metrics += [
         (
-            "Answers whose citations all checked out (grounded)",
+            "Grounded: every citation and number verified",
             lambda rs: _per_run(rs, runs, _all, lambda r: r.grounded),
         ),
         ("Citation page precision", _citation_precision),
@@ -140,13 +149,13 @@ def _answer_summary(results: Sequence[CaseResult], runs: int) -> str:
     lines = [
         "## 3. Answer quality",
         "",
-        f"Counts are means over {runs} run(s) with the min-max range in brackets: sampling cannot "
+        f"Counts are means over {runs} run(s), with the min-max range in brackets: sampling cannot "
         "be fixed on this API version, so repeated runs show which results are stable.",
         "",
         header,
         "|---|" + "---|" * len(arms),
     ]
-    for label, render in metric_rows:
+    for label, render in metrics:
         cells = [render([r for r in results if r.arm == arm]) for arm in arms]
         lines.append(f"| {label} | " + " | ".join(cells) + " |")
     flips = _flips(results)
@@ -164,7 +173,7 @@ def _case_table(results: Sequence[CaseResult]) -> str:
     lines = [
         "## 4. Per-question results",
         "",
-        "Status, judge, grounding and pages are from the first RAG run.",
+        f"Status, judge, grounding and pages are from the first `{arms[0]}` run.",
         "",
         f"| id | type | expected | status | {arm_headers} | judge | grounded | context pages "
         "| cited pages |",
@@ -184,13 +193,15 @@ def _case_table(results: Sequence[CaseResult]) -> str:
 
 
 def _failures(results: Sequence[CaseResult]) -> str:
+    primary = results[0].arm
     failed: dict[str, CaseResult] = {}
     for result in results:
-        if result.arm == "rag" and not result.correct and result.id not in failed:
+        if result.arm == primary and not result.correct and result.id not in failed:
             failed[result.id] = result
+    title = f"## 5. Failures (`{primary}` arm, automatic attribution)"
     if not failed:
-        return "## 5. Failures (RAG arm)\n\nNone in this run."
-    blocks = ["## 5. Failures (RAG arm, automatic attribution)"]
+        return f"{title}\n\nNone in this run."
+    blocks = [title]
     for result in failed.values():
         blocks.append(
             f"**{result.id}** ({result.category}) - stage: `{result.failure_stage}` "
@@ -225,9 +236,10 @@ def _per_run(
     in_scope = [r for r in results if scope(r)]
     if not in_scope:
         return "-"
-    totals = [sum(passed(r) for r in in_scope if r.run == run) for run in range(1, runs + 1)]
-    size = len(in_scope) // runs
-    if runs == 1:
+    completed = sorted({r.run for r in in_scope})
+    totals = [sum(passed(r) for r in in_scope if r.run == run) for run in completed]
+    size = len([r for r in in_scope if r.run == completed[0]])
+    if len(completed) == 1:
         return f"{totals[0]}/{size}"
     return f"{statistics.fmean(totals):.1f}/{size} [{min(totals)}-{max(totals)}]"
 

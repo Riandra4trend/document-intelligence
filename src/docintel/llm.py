@@ -18,6 +18,7 @@ import pydantic
 from pydantic import BaseModel
 
 from docintel.config import Effort, Settings
+from docintel.errors import LLMError
 from docintel.models import TokenUsage
 
 logger = logging.getLogger(__name__)
@@ -38,10 +39,6 @@ _PRICES_PER_MTOK: dict[str, tuple[float, float, float, float]] = {
     "claude-opus-5": (5.00, 25.00, 0.50, 6.25),
     "claude-opus-4-8": (5.00, 25.00, 0.50, 6.25),
 }
-
-
-class LLMError(RuntimeError):
-    """A model call failed after the SDK's own retries; the message is safe to show to an operator."""
 
 
 @dataclass(frozen=True)

@@ -6,8 +6,9 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, ValidationError, model_validator
 
+from docintel.errors import InvalidRequestError
 from docintel.models import AnswerStatus
 
 Category = Literal[
@@ -62,9 +63,14 @@ class EvalCase(BaseModel):
 
 
 def load_cases(path: Path) -> list[EvalCase]:
-    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
-    cases = [EvalCase.model_validate(item) for item in raw]
+    try:
+        cases = [
+            EvalCase.model_validate(item)
+            for item in yaml.safe_load(path.read_text(encoding="utf-8"))
+        ]
+    except (ValidationError, yaml.YAMLError, TypeError) as exc:
+        raise InvalidRequestError(f"Invalid evaluation set {path}: {exc}") from exc
     ids = [case.id for case in cases]
     if len(ids) != len(set(ids)):
-        raise ValueError("Duplicate case ids in the evaluation set.")
+        raise InvalidRequestError(f"Duplicate case ids in {path}.")
     return cases

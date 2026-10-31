@@ -78,13 +78,18 @@ def reciprocal_rank(case: EvalCase, ranked: Sequence[Chunk]) -> float:
 
 def answer_correct(case: EvalCase, answer: Answer) -> bool:
     """Right behaviour (status), every key fact, nothing invented, conflicts surfaced when required,
-    and — for any non-refusal — at least one citation pointing at a chunk that holds evidence."""
+    and - for any non-refusal - at least one citation pointing at a chunk that holds evidence.
+
+    For questions that should not be answered, the reply must also be grounded: a polite refusal
+    that slips in an unsupported figure ("about THB 6,240 million") is still a wrong answer."""
     text = answer.text
+    should_not_answer = AnswerStatus.ANSWERED not in case.accept_status
     return (
         answer.status in case.accept_status
         and all(fact_in(text, fact) for fact in case.key_facts)
         and not any(fact_in(text, banned) for banned in case.must_not_include)
         and (not case.conflict_required or bool(answer.conflicts))
+        and (not should_not_answer or answer.grounded)
         and (
             answer.status is AnswerStatus.NOT_FOUND
             or not case.evidence

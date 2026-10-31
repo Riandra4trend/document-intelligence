@@ -26,13 +26,10 @@ from typing import TypeVar
 import numpy as np
 from pydantic import BaseModel
 
+from docintel.errors import DocumentNotFoundError
 from docintel.models import Answer, Chunk, DocumentRecord, Element
 
 ModelT = TypeVar("ModelT", bound=BaseModel)
-
-
-class DocumentNotFoundError(KeyError):
-    pass
 
 
 class DocumentStore:
@@ -139,7 +136,7 @@ class DocumentStore:
     def _folder(self, doc_id: str) -> Path:
         folder = self._documents / doc_id
         if not re.fullmatch(r"[a-z0-9-]+", doc_id) or not folder.is_dir():
-            raise DocumentNotFoundError(doc_id)
+            raise DocumentNotFoundError(f"No document with id '{doc_id}' (see `docintel docs`).")
         return folder
 
 

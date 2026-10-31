@@ -2,13 +2,11 @@
 
 from __future__ import annotations
 
-import json
 import logging
 import sys
 from collections import Counter, defaultdict
 from collections.abc import Callable
-from datetime import UTC, datetime
-from functools import partial
+from enum import StrEnum
 from pathlib import Path
 from typing import Annotated, TypeVar
 
@@ -19,19 +17,9 @@ from rich.panel import Panel
 from rich.table import Table
 
 from docintel.config import IngestionProfile, RetrievalMode, Settings
-from docintel.evaluation.dataset import load_cases
-from docintel.evaluation.judge import Judge
-from docintel.evaluation.report import RunInfo, render_report
-from docintel.evaluation.runner import (
-    CaseResult,
-    answer_cases,
-    coverage,
-    ensure_ingested,
-    profile_service,
-    retrieval_ablation,
-)
-from docintel.ingestion import IngestionError
-from docintel.llm import LLMError
+from docintel.errors import DocIntelError
+from docintel.evaluation.results import Arm
+from docintel.evaluation.runner import EvalConfig, run_evaluation
 from docintel.models import (
     Answer,
     AnswerStatus,
@@ -39,12 +27,12 @@ from docintel.models import (
     ExtractionMethod,
     RetrievedChunk,
 )
-from docintel.service import ConfigurationError, DocIntel
-from docintel.store import DocumentNotFoundError
+from docintel.service import DocIntel
 
 app = typer.Typer(help="Grounded question answering over PDF reports.", no_args_is_help=True)
 console = Console()
 T = TypeVar("T")
+E = TypeVar("E", bound=StrEnum)
 
 _STATUS_STYLE = {
     AnswerStatus.ANSWERED: ("Answered", "green"),
@@ -53,7 +41,7 @@ _STATUS_STYLE = {
 }
 _DEFAULT_PDF = Path("data/Kirana_Logistics_Annual_Report_2025.pdf")
 _DEFAULT_QUESTIONS = Path("eval/questions.yaml")
-_EXPECTED_ERRORS = (ConfigurationError, IngestionError, LLMError, DocumentNotFoundError, ValueError)
+_EXPECTED_ERRORS = (DocIntelError,)
 _METHOD_NOTE = {  # how cited text was obtained, said plainly for a business reader
     ExtractionMethod.VISION: "read from the image by a vision model",
     ExtractionMethod.OCR: "machine-read by OCR",
@@ -195,78 +183,29 @@ def evaluate(
     out: Annotated[Path, typer.Option(help="Output folder.")] = Path("eval/results"),
 ) -> None:
     """Measure ingestion coverage, retrieval and answer quality; write a Markdown report."""
-    settings = Settings()
-    base = DocIntel(settings)
-    cases = load_cases(questions)
-    wanted = [IngestionProfile(name.strip()) for name in profiles.split(",") if name.strip()]
-    if IngestionProfile.VISION in wanted and not settings.has_llm_credentials:
-        console.print("[yellow]No API key: skipping the vision profile.[/]")
-        wanted.remove(IngestionProfile.VISION)
-    retrieval_modes = [RetrievalMode(name.strip()) for name in modes.split(",") if name.strip()]
-
-    coverage_rows, retrieval_rows, services = [], [], {}
-    for profile in wanted:
-        service = profile_service(base, profile)
-        with console.status(f"Ingesting with profile '{profile.value}' ..."):
-            _run(partial(ensure_ingested, service, pdf, profile, force=reingest))
-        services[profile] = service
-        coverage_rows.append(coverage(service, profile.value, cases))
-        with console.status(f"Retrieval ablation for '{profile.value}' ..."):
-            for paraphrased in (False, True):
-                retrieval_rows += retrieval_ablation(
-                    service, profile.value, cases, retrieval_modes, paraphrased=paraphrased
-                )
-        console.print(f"[green]✓[/] profile {profile.value}: coverage and retrieval measured")
-
-    results: list[CaseResult] = []
-    best = next(
-        (services[p] for p in (IngestionProfile.VISION, IngestionProfile.OCR) if p in services),
-        None,
-    )
-    if not retrieval_only and best is not None and settings.has_llm_credentials:
-        grader = (
-            Judge(best.llm, model=settings.judge_model, effort=settings.judge_effort)
-            if judge
-            else None
-        )
-        arm_modes = {"rag": settings.retrieval_mode, "full": RetrievalMode.FULL}
-        for arm in (name.strip() for name in arms.split(",") if name.strip()):
-            with console.status(f"Arm '{arm}': answering {len(cases)} questions x {runs} ..."):
-                results += _run(
-                    partial(
-                        answer_cases,
-                        best,
-                        cases,
-                        judge=grader,
-                        mode=arm_modes[arm],
-                        arm=arm,
-                        runs=runs,
-                    )
-                )
-            console.print(f"[green]✓[/] arm {arm}: answers scored")
-
-    info = RunInfo(
-        started_at=datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC"),
-        document=pdf.name,
-        questions=len(cases),
-        answer_model=settings.answer_model if results else None,
-        retrieval_mode=settings.retrieval_mode.value,
-        top_k=settings.top_k,
+    config = EvalConfig(  # parsed before any work, so a typo never costs an API run
+        questions=questions,
+        pdf=pdf,
+        profiles=_parse_list(profiles, IngestionProfile, "--profiles"),
+        modes=_parse_list(modes, RetrievalMode, "--modes"),
+        arms=_parse_list(arms, Arm, "--arms"),
         runs=runs,
-        embedding_model=settings.embedding_model,
-        reranker_model=settings.reranker_model,
+        answers=not retrieval_only,
+        judge=judge,
+        reingest=reingest,
     )
-    out.mkdir(parents=True, exist_ok=True)
-    report = render_report(info, coverage_rows, retrieval_rows, results)
-    (out / "report.md").write_text(report, encoding="utf-8")
-    raw = {
-        "info": info.model_dump(),
-        "coverage": [row.model_dump() for row in coverage_rows],
-        "retrieval": [row.model_dump() for row in retrieval_rows],
-        "cases": [case.model_dump() for case in results],
-    }
-    (out / "results.json").write_text(json.dumps(raw, indent=2), encoding="utf-8")
+    run = run_evaluation(DocIntel(Settings()), config, out, progress=console.print)
+    for note in run.notes:
+        console.print(f"[yellow]![/] {escape(note)}")
     console.print(f"Report written to [bold]{out / 'report.md'}[/]")
+
+
+def _parse_list(value: str, enum: type[E], option: str) -> list[E]:
+    try:
+        return [enum(name.strip()) for name in value.split(",") if name.strip()]
+    except ValueError as exc:
+        choices = ", ".join(member.value for member in enum)
+        raise typer.BadParameter(f"{exc}; choose from {choices}", param_hint=option) from exc
 
 
 @app.command()

@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="page-render-dpi" content="__PAGE_RENDER_DPI__">
 <title>Report Q&amp;A</title>
 <style>
   :root {
@@ -103,6 +104,7 @@
 <script>
 const history = [];
 const $ = (id) => document.getElementById(id);
+const PAGE_DPI = Number(document.querySelector('meta[name="page-render-dpi"]').content);  // set by the server
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -185,7 +187,7 @@ function showPage(citation, card) {
   page.replaceChildren(img);
   img.onload = () => {
     if (!citation.bbox) return;
-    const pageWidthPt = img.naturalWidth * 72 / 110, pageHeightPt = img.naturalHeight * 72 / 110;  // rendered at 110 dpi
+    const pageWidthPt = img.naturalWidth * 72 / PAGE_DPI, pageHeightPt = img.naturalHeight * 72 / PAGE_DPI;
     const box = el("div", "box");
     box.style.left = `${100 * citation.bbox.x0 / pageWidthPt}%`;
     box.style.top = `${100 * citation.bbox.y0 / pageHeightPt}%`;
@@ -236,11 +238,29 @@ $("upload").onchange = async (event) => {
   chips.append(el("span", "chip", `Ingesting ${file.name} … (charts and scans take a minute)`));
   const form = new FormData();
   form.append("file", file);
-  try { await api("/api/documents", { method: "POST", body: form }); }
-  catch (error) { alert(error.message); }
+  try {
+    const record = await api("/api/documents", { method: "POST", body: form });
+    showIngestReport(record);
+  } catch (error) { alert(error.message); }
   event.target.value = "";
   loadDocuments();
 };
+
+function showIngestReport(record) {
+  // Make degraded extraction visible (e.g. vision fell back to OCR, a page could not be read).
+  const card = el("div", "answer");
+  card.append(el("div", "badges", ""));
+  card.firstChild.append(el("span", "badge answered", `Ingested: ${record.title}`));
+  const counts = Object.entries(record.element_counts).map(([kind, n]) => `${n} ${kind.replace("_", " ")}`);
+  card.append(el("div", "meta", `${record.page_count} pages · ${counts.join(", ")} · profile ${record.profile}`));
+  if (record.warnings.length) {
+    const box = el("div", "warnings");
+    for (const warning of record.warnings) box.append(el("div", "", `⚠ ${warning}`));
+    card.append(box);
+  }
+  $("intro")?.remove();
+  $("thread").append(card);
+}
 loadDocuments().catch((error) => $("docs").replaceChildren(el("span", "bad", error.message)));
 </script>
 </body>

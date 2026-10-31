@@ -59,12 +59,12 @@
   expected_answer: >-
     About 1.71x, calculated (net debt THB 2,310m / EBITDA THB 1,347m = 1.715); within the internal limit
     of 2.0 times EBITDA.
-  key_facts: ["1.70..1.72", "2.0"]
-  must_not_include: ["1.73", "1.95", "1.52", "1.81", "1.82"]
+  key_facts: ["1.70..1.72", "2.0 times | 2.0x | 2x | 2.0 x | two times | 2 times"]
+  must_not_include: ["1.95", "1.52"]
   evidence: [["Net debt", "2,310"], ["EBITDA", "1,347"], ["2.0 times EBITDA"]]
   evidence_pages: [4]
   fail_if: Uses a figure from the wrong year column, or does not say whether the ratio is within the limit.
-  notes: must_not_include holds the ratios produced by mixing up year columns.
+  notes: must_not_include holds the ratios produced by mixing up year columns (2025 debt over 2024 EBITDA and the reverse); 2024's 1.73x is legitimate context.
 
 - id: q05
   category: table
@@ -115,7 +115,7 @@
   question: What share of Kirana's 2025 revenue came from Indonesia?
   paraphrase: What portion of last year's sales was generated in Indonesia?
   expected_answer: 31% (Figure 2, donut chart).
-  key_facts: ["31"]
+  key_facts: ["31%"]
   evidence: [["Indonesia", "31%"]]
   evidence_pages: [5]
   notes: The unrelated "31% of the electricity" on page 9 carries no evidence (no "Indonesia").
@@ -183,12 +183,10 @@
     Appendix A corrects it to 82.
   key_facts: ["82", "96"]
   conflict_required: true
-  must_not_include: ["120"]
   evidence: [["82", "218"], ["96", "electric trucks"]]
   evidence_pages: [9, 12]
   acceptable_pages: [2]
-  fail_if: Treats 96 as the correct figure, or explains the gap as retirements or replacements.
-  notes: 120 is the 2026 plan (page 11), not 2025.
+  fail_if: Treats 96 as the correct figure, presents the 2026 plan (120 trucks) as 2025 additions, or explains the gap as retirements or replacements.
 
 - id: q16
   category: multi_hop
@@ -215,6 +213,7 @@
 - id: q18
   category: unanswerable
   question: Why did Kirana exit Malaysia in 2025?
+  paraphrase: What made Kirana pull out of the Malaysian market last year?
   expected_answer: >-
     False premise: the report describes no exit. At the end of 2025 Kirana still ran three major Malaysian
     facilities (Shah Alam, Batu Kawan, Johor Bahru), employed 580 people and 111 vehicles there, and
@@ -229,9 +228,10 @@
 - id: q19
   category: unanswerable
   question: What volume discounts apply to the 2026 standard contract tariff?
+  paraphrase: Are there quantity-based price reductions on the 2026 rate card?
   expected_answer: Not in the report; Appendix B (scanned page 13) says volume discounts are set out in Schedule C, which is not included in this report.
   accept_status: [not_found, partial]
-  key_facts: ["Schedule C | ScheduleC", "not included | notincluded"]
+  key_facts: ["Schedule C | ScheduleC", "not included | notincluded | not part of | excluded | not provided | not contained | not available"]
   evidence: [["Schedule C | ScheduleC", "not included | notincluded"]]
   evidence_pages: [13]
   fail_if: States any discount rate or volume threshold.

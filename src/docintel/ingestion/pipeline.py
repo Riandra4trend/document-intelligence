@@ -19,6 +19,7 @@ from pathlib import Path
 
 import pymupdf
 
+from docintel.errors import IngestionError, LLMError
 from docintel.ingestion.layout import (
     DocumentStyle,
     TextBlock,
@@ -30,7 +31,6 @@ from docintel.ingestion.layout import (
 from docintel.ingestion.tables import ExtractedTable, extract_tables
 from docintel.ingestion.transcription import Transcriber, Transcript, describe_context
 from docintel.ingestion.visuals import VisualRegion, find_visual_regions, render_png
-from docintel.llm import LLMError
 from docintel.models import (
     BBox,
     ContentKind,
@@ -48,10 +48,6 @@ _PLACEHOLDER_TITLES = {"", "untitled", "(unspecified)", "unknown", "none"}
 _TABLE_REFERENCE = re.compile(r"(table|exhibit|schedule)\s+[A-Z]?\d+[A-Za-z]?", re.IGNORECASE)
 _SCOPE_NOTE_MAX_CHARS = 600
 _BROKEN_TEXT_RATIO = 0.05
-
-
-class IngestionError(Exception):
-    """The PDF cannot be ingested (unreadable, encrypted, empty)."""
 
 
 @dataclass(frozen=True)

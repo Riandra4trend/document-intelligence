@@ -13,6 +13,7 @@ import pymupdf
 
 from docintel.chunking import build_chunks
 from docintel.config import IngestionProfile, RetrievalMode, Settings
+from docintel.errors import ConfigurationError, DocumentNotFoundError, InvalidRequestError
 from docintel.generation import Answerer
 from docintel.ingestion import IngestionPipeline
 from docintel.ingestion.transcription import (
@@ -36,11 +37,7 @@ from docintel.store import DocumentStore
 
 logger = logging.getLogger(__name__)
 
-_PAGE_RENDER_DPI = 110
-
-
-class ConfigurationError(RuntimeError):
-    """A feature was used without the configuration it needs (for example, no API key)."""
+PAGE_RENDER_DPI = 110  # also injected into the web UI, which maps citation boxes onto the image
 
 
 class DocIntel:
@@ -141,7 +138,8 @@ class DocIntel:
         doc_ids: Collection[str] | None = None,
     ) -> list[RetrievedChunk]:
         """Ranked chunks only: what retrieval quality is measured on."""
-        hits = self.retriever().search(
+        retriever = self._retriever_for(doc_ids)
+        hits = retriever.search(
             query,
             mode=mode or self.settings.retrieval_mode,
             top_k=top_k or self.settings.top_k,
@@ -158,7 +156,7 @@ class DocIntel:
         doc_ids: Collection[str] | None = None,
     ) -> list[RetrievedChunk]:
         """What the model sees: ranked chunks plus sibling table segments and pinned errata."""
-        retriever = self.retriever()
+        retriever = self._retriever_for(doc_ids)
         hits = retriever.search(
             query,
             mode=mode or self.settings.retrieval_mode,
@@ -204,6 +202,20 @@ class DocIntel:
         self.store.append_audit(answer, mode=mode.value)
         return answer
 
+    def _retriever_for(self, doc_ids: Collection[str] | None) -> Retriever:
+        """The retriever, after checking the scope: an empty index or an unknown document is a usage
+        error to report, not a question the documents "cannot answer"."""
+        retriever = self.retriever()
+        indexed = {chunk.doc_id for chunk in retriever.chunks}
+        if not indexed:
+            raise ConfigurationError("No documents ingested yet: run `docintel ingest <file.pdf>`.")
+        unknown = sorted(set(doc_ids or ()) - indexed)
+        if unknown:
+            raise DocumentNotFoundError(
+                f"No document with id {', '.join(unknown)} (see `docintel docs`)."
+            )
+        return retriever
+
     def retriever(self) -> Retriever:
         with self._lock:
             if self._retriever is None:
@@ -240,8 +252,8 @@ class DocIntel:
     def page_png(self, doc_id: str, page: int) -> bytes:
         with pymupdf.open(self.store.pdf_path(doc_id)) as doc:
             if not 1 <= page <= doc.page_count:
-                raise ValueError(f"Page {page} is out of range (1-{doc.page_count}).")
-            pixmap = doc[page - 1].get_pixmap(dpi=_PAGE_RENDER_DPI, alpha=False)
+                raise InvalidRequestError(f"Page {page} is out of range (1-{doc.page_count}).")
+            pixmap = doc[page - 1].get_pixmap(dpi=PAGE_RENDER_DPI, alpha=False)
             png: bytes = pixmap.tobytes("png")
             return png
 

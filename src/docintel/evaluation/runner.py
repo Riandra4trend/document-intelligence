@@ -3,79 +3,123 @@
 Coverage and retrieval need no model call, so they are free to re-run while tuning; only the answer
 stage (and the judge) needs an API key. Answers are run once per *arm*: ``rag`` (the production
 path) and ``full`` (every chunk in context, no retrieval), whose difference is what retrieval loses.
+Results are written even when a run stops early, so an API failure on question 17 does not throw
+away questions 1 to 16.
 """
 
 from __future__ import annotations
 
+import json
 import statistics
 import time
 from collections import defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
-from pydantic import BaseModel
-
 from docintel.config import IngestionProfile, RetrievalMode
+from docintel.errors import DocIntelError
 from docintel.evaluation import metrics
-from docintel.evaluation.dataset import EvalCase
+from docintel.evaluation.dataset import EvalCase, load_cases
 from docintel.evaluation.judge import Judge
+from docintel.evaluation.report import render_report
+from docintel.evaluation.results import (
+    K_VALUES,
+    Arm,
+    CaseResult,
+    CoverageRow,
+    EvaluationRun,
+    RetrievalRow,
+    RunInfo,
+)
 from docintel.models import Answer, Chunk, TokenUsage
 from docintel.service import DocIntel
 
-K_VALUES = (1, 3, 6, 10)
+_ARM_MODES = {Arm.FULL: RetrievalMode.FULL}  # Arm.RAG uses the configured retrieval mode
+_ANSWER_PROFILE_PREFERENCE = (IngestionProfile.VISION, IngestionProfile.OCR, IngestionProfile.TEXT)
 
 
-class CoverageRow(BaseModel):
-    profile: str
-    by_category: dict[str, tuple[int, int]]  # category -> (cases with evidence extracted, cases)
+@dataclass(frozen=True)
+class EvalConfig:
+    questions: Path
+    pdf: Path
+    profiles: Sequence[IngestionProfile]
+    modes: Sequence[RetrievalMode]
+    arms: Sequence[Arm]
+    runs: int = 1
+    answers: bool = True
+    judge: bool = True
+    reingest: bool = False
 
-    @property
-    def overall(self) -> tuple[int, int]:
-        return (
-            sum(found for found, _ in self.by_category.values()),
-            sum(total for _, total in self.by_category.values()),
+
+def run_evaluation(
+    base: DocIntel,
+    config: EvalConfig,
+    out_dir: Path,
+    progress: Callable[[str], None] = lambda _: None,
+) -> EvaluationRun:
+    settings = base.settings
+    cases = load_cases(config.questions)
+    profiles = list(config.profiles)
+    run = EvaluationRun(
+        info=RunInfo(
+            started_at=datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC"),
+            document=config.pdf.name,
+            questions=len(cases),
+            answer_model=None,
+            answer_profile=None,
+            retrieval_mode=settings.retrieval_mode.value,
+            top_k=settings.top_k,
+            runs=config.runs,
+            embedding_model=settings.embedding_model,
+            reranker_model=settings.reranker_model,
         )
+    )
+    if IngestionProfile.VISION in profiles and not settings.has_llm_credentials:
+        profiles.remove(IngestionProfile.VISION)
+        run.notes.append("Vision profile skipped: no API key.")
+    try:
+        services: dict[IngestionProfile, DocIntel] = {}
+        for profile in profiles:
+            service = services[profile] = profile_service(base, profile)
+            progress(f"Profile '{profile.value}': ingesting and measuring retrieval")
+            ensure_ingested(service, config.pdf, profile, force=config.reingest)
+            run.coverage.append(coverage(service, profile.value, cases))
+            for paraphrased in (False, True):
+                run.retrieval += retrieval_ablation(
+                    service, profile.value, cases, config.modes, paraphrased=paraphrased
+                )
+        if config.answers and not settings.has_llm_credentials:
+            run.notes.append("Answers not evaluated: no API key.")
+        elif config.answers and services:
+            profile = next(p for p in _ANSWER_PROFILE_PREFERENCE if p in services)
+            run.info.answer_profile, run.info.answer_model = profile.value, settings.answer_model
+            judge = (
+                Judge(
+                    services[profile].llm, model=settings.judge_model, effort=settings.judge_effort
+                )
+                if config.judge
+                else None
+            )
+            for arm in config.arms:
+                progress(f"Arm '{arm.value}': answering {len(cases)} questions x {config.runs}")
+                mode = _ARM_MODES.get(arm, settings.retrieval_mode)
+                for result in answer_cases(
+                    services[profile], cases, judge=judge, mode=mode, arm=arm, runs=config.runs
+                ):
+                    run.results.append(result)
+    except DocIntelError as exc:
+        run.notes.append(f"Run stopped early: {exc}")
+    finally:
+        write_outputs(run, out_dir)
+    return run
 
 
-class RetrievalRow(BaseModel):
-    profile: str
-    mode: str
-    questions: str  # "original" wording or "paraphrased"
-    hit_at: dict[int, float]
-    mrr: float
-    context_recall: float  # share of evidence groups in what the model actually sees
-    p50_latency_ms: float
-    misses: list[str]  # ids with no evidence in the model's context
-
-
-class CaseResult(BaseModel):
-    id: str
-    arm: str
-    run: int
-    category: str
-    question: str
-    expected_answer: str
-    accept_status: list[str]
-    status: str
-    answer: str
-    grounded: bool
-    warnings: list[str]
-    conflicts: list[str]
-    calculation: str | None
-    context_pages: list[int]
-    cited_pages: list[int]
-    extracted: bool | None
-    in_context: bool | None
-    correct: bool
-    citation_precision: float | None
-    judge_verdict: str | None = None
-    judge_rationale: str | None = None
-    failure_stage: str | None = None
-    latency_ms: float
-    cost_usd: float  # cost of answering, per question
-    input_tokens: int
-    output_tokens: int
-    judge_cost_usd: float = 0.0  # evaluation overhead, reported separately
+def write_outputs(run: EvaluationRun, out_dir: Path) -> None:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "report.md").write_text(render_report(run), encoding="utf-8")
+    (out_dir / "results.json").write_text(json.dumps(run.model_dump(), indent=2), encoding="utf-8")
 
 
 def profile_service(base: DocIntel, profile: IngestionProfile) -> DocIntel:
@@ -115,6 +159,8 @@ def retrieval_ablation(
     scored = [
         case for case in cases if case.needs_evidence and (case.paraphrase or not paraphrased)
     ]
+    if not scored:
+        return []
     for mode in modes:
         service.retrieve("warm-up", mode=mode)  # load models outside the timings
     rows = []
@@ -133,6 +179,7 @@ def retrieval_ablation(
                 profile=profile,
                 mode=mode.value,
                 questions="paraphrased" if paraphrased else "original",
+                cases=len(scored),
                 hit_at={
                     k: _mean(metrics.hit_at_k(case, ranked[case.id], k) for case in scored)
                     for k in K_VALUES
@@ -143,9 +190,7 @@ def retrieval_ablation(
                 ),
                 p50_latency_ms=statistics.median(latencies),
                 misses=[
-                    c.id
-                    for c in scored
-                    if not metrics.hit_at_k(c, context[c.id], len(context[c.id]))
+                    case.id for case in scored if metrics.recall_at_k(case, context[case.id]) < 1
                 ],
             )
         )
@@ -158,18 +203,16 @@ def answer_cases(
     *,
     judge: Judge | None,
     mode: RetrievalMode,
-    arm: str,
+    arm: Arm,
     runs: int = 1,
-) -> list[CaseResult]:
+) -> Iterable[CaseResult]:
     """Answer every case ``runs`` times. Sampling cannot be fixed on this API version, so repeated
-    runs are how the report shows which verdicts are stable and which flip."""
+    runs are how the report shows which verdicts are stable and which flip. Yields as it goes."""
     corpus = service.store.chunks()
-    results = []
     for run in range(1, runs + 1):
         for case in cases:
             answer = service.ask(case.question, mode=mode)
-            results.append(_score(case, answer, corpus=corpus, judge=judge, arm=arm, run=run))
-    return results
+            yield _score(case, answer, corpus=corpus, judge=judge, arm=arm, run=run)
 
 
 def _score(
@@ -178,18 +221,18 @@ def _score(
     *,
     corpus: Sequence[Chunk],
     judge: Judge | None,
-    arm: str,
+    arm: Arm,
     run: int,
 ) -> CaseResult:
     context = [source.chunk for source in answer.sources]
     extracted = metrics.evidence_extracted(case, corpus) if case.needs_evidence else None
-    in_context = metrics.hit_at_k(case, context, len(context)) if case.needs_evidence else None
+    in_context = metrics.recall_at_k(case, context) == 1 if case.needs_evidence else None
     correct = metrics.answer_correct(case, answer)
     verdict, judge_usage = judge.grade(case, answer) if judge else (None, TokenUsage())
     usage = answer.usage
     return CaseResult(
         id=case.id,
-        arm=arm,
+        arm=arm.value,
         run=run,
         category=case.category,
         question=case.question,
@@ -212,8 +255,8 @@ def _score(
         failure_stage=metrics.failure_stage(
             case,
             answer,
-            extracted=bool(extracted) or not case.needs_evidence,
-            in_context=bool(in_context) or not case.needs_evidence,
+            extracted=extracted is not False,
+            in_context=in_context is not False,
             correct=correct,
         ),
         latency_ms=answer.timings_ms.get("total", 0.0),
