@@ -1,0 +1,431 @@
+{
+  "info": {
+    "started_at": "2026-10-29 18:09 UTC",
+    "document": "Kirana_Logistics_Annual_Report_2025.pdf",
+    "questions": 20,
+    "answer_model": null,
+    "retrieval_mode": "hybrid",
+    "top_k": 6,
+    "runs": 1,
+    "embedding_model": "BAAI/bge-small-en-v1.5",
+    "reranker_model": "Xenova/ms-marco-MiniLM-L-6-v2"
+  },
+  "coverage": [
+    {
+      "profile": "text",
+      "by_category": {
+        "prose": [
+          2,
+          2
+        ],
+        "partial": [
+          2,
+          2
+        ],
+        "calculation": [
+          1,
+          1
+        ],
+        "table": [
+          2,
+          2
+        ],
+        "chart": [
+          0,
+          3
+        ],
+        "infographic": [
+          0,
+          1
+        ],
+        "diagram": [
+          0,
+          1
+        ],
+        "scanned": [
+          0,
+          1
+        ],
+        "conflict": [
+          2,
+          2
+        ],
+        "multi_hop": [
+          1,
+          1
+        ],
+        "unanswerable": [
+          1,
+          2
+        ]
+      }
+    },
+    {
+      "profile": "ocr",
+      "by_category": {
+        "prose": [
+          2,
+          2
+        ],
+        "partial": [
+          2,
+          2
+        ],
+        "calculation": [
+          1,
+          1
+        ],
+        "table": [
+          2,
+          2
+        ],
+        "chart": [
+          3,
+          3
+        ],
+        "infographic": [
+          1,
+          1
+        ],
+        "diagram": [
+          1,
+          1
+        ],
+        "scanned": [
+          1,
+          1
+        ],
+        "conflict": [
+          2,
+          2
+        ],
+        "multi_hop": [
+          1,
+          1
+        ],
+        "unanswerable": [
+          2,
+          2
+        ]
+      }
+    }
+  ],
+  "retrieval": [
+    {
+      "profile": "text",
+      "mode": "bm25",
+      "questions": "original",
+      "hit_at": {
+        "1": 0.3888888888888889,
+        "3": 0.5555555555555556,
+        "6": 0.5555555555555556,
+        "10": 0.6111111111111112
+      },
+      "mrr": 0.46851851851851856,
+      "context_recall": 0.6111111111111112,
+      "p50_latency_ms": 0.26350002735853195,
+      "misses": [
+        "q08",
+        "q09",
+        "q10",
+        "q11",
+        "q12",
+        "q13",
+        "q19"
+      ]
+    },
+    {
+      "profile": "text",
+      "mode": "dense",
+      "questions": "original",
+      "hit_at": {
+        "1": 0.4444444444444444,
+        "3": 0.5,
+        "6": 0.5,
+        "10": 0.6111111111111112
+      },
+      "mrr": 0.48809523809523814,
+      "context_recall": 0.5555555555555556,
+      "p50_latency_ms": 26.860999991185963,
+      "misses": [
+        "q08",
+        "q09",
+        "q10",
+        "q11",
+        "q12",
+        "q13",
+        "q18",
+        "q19"
+      ]
+    },
+    {
+      "profile": "text",
+      "mode": "hybrid",
+      "questions": "original",
+      "hit_at": {
+        "1": 0.3888888888888889,
+        "3": 0.5555555555555556,
+        "6": 0.5555555555555556,
+        "10": 0.6111111111111112
+      },
+      "mrr": 0.4801587301587301,
+      "context_recall": 0.5833333333333334,
+      "p50_latency_ms": 47.393649991136044,
+      "misses": [
+        "q08",
+        "q09",
+        "q10",
+        "q11",
+        "q12",
+        "q13",
+        "q19"
+      ]
+    },
+    {
+      "profile": "text",
+      "mode": "hybrid_rerank",
+      "questions": "original",
+      "hit_at": {
+        "1": 0.4444444444444444,
+        "3": 0.5,
+        "6": 0.5,
+        "10": 0.5555555555555556
+      },
+      "mrr": 0.4791666666666667,
+      "context_recall": 0.5555555555555556,
+      "p50_latency_ms": 3341.1330000380985,
+      "misses": [
+        "q08",
+        "q09",
+        "q10",
+        "q11",
+        "q12",
+        "q13",
+        "q18",
+        "q19"
+      ]
+    },
+    {
+      "profile": "text",
+      "mode": "bm25",
+      "questions": "paraphrased",
+      "hit_at": {
+        "1": 0.375,
+        "3": 0.5,
+        "6": 0.5625,
+        "10": 0.625
+      },
+      "mrr": 0.46205357142857145,
+      "context_recall": 0.609375,
+      "p50_latency_ms": 0.3505999920889735,
+      "misses": [
+        "q08",
+        "q09",
+        "q10",
+        "q11",
+        "q12",
+        "q13"
+      ]
+    },
+    {
+      "profile": "text",
+      "mode": "dense",
+      "questions": "paraphrased",
+      "hit_at": {
+        "1": 0.5625,
+        "3": 0.625,
+        "6": 0.625,
+        "10": 0.625
+      },
+      "mrr": 0.59375,
+      "context_recall": 0.625,
+      "p50_latency_ms": 15.235600003506988,
+      "misses": [
+        "q08",
+        "q09",
+        "q10",
+        "q11",
+        "q12",
+        "q13"
+      ]
+    },
+    {
+      "profile": "text",
+      "mode": "hybrid",
+      "questions": "paraphrased",
+      "hit_at": {
+        "1": 0.5625,
+        "3": 0.5625,
+        "6": 0.625,
+        "10": 0.625
+      },
+      "mrr": 0.578125,
+      "context_recall": 0.625,
+      "p50_latency_ms": 14.253450033720583,
+      "misses": [
+        "q08",
+        "q09",
+        "q10",
+        "q11",
+        "q12",
+        "q13"
+      ]
+    },
+    {
+      "profile": "text",
+      "mode": "hybrid_rerank",
+      "questions": "paraphrased",
+      "hit_at": {
+        "1": 0.5,
+        "3": 0.5625,
+        "6": 0.625,
+        "10": 0.625
+      },
+      "mrr": 0.546875,
+      "context_recall": 0.625,
+      "p50_latency_ms": 3586.8956499616615,
+      "misses": [
+        "q08",
+        "q09",
+        "q10",
+        "q11",
+        "q12",
+        "q13"
+      ]
+    },
+    {
+      "profile": "ocr",
+      "mode": "bm25",
+      "questions": "original",
+      "hit_at": {
+        "1": 0.6111111111111112,
+        "3": 0.9444444444444444,
+        "6": 0.9444444444444444,
+        "10": 0.9444444444444444
+      },
+      "mrr": 0.7407407407407408,
+      "context_recall": 1.0,
+      "p50_latency_ms": 0.5264499923214316,
+      "misses": []
+    },
+    {
+      "profile": "ocr",
+      "mode": "dense",
+      "questions": "original",
+      "hit_at": {
+        "1": 0.8333333333333334,
+        "3": 0.8888888888888888,
+        "6": 0.8888888888888888,
+        "10": 1.0
+      },
+      "mrr": 0.876984126984127,
+      "context_recall": 0.9444444444444444,
+      "p50_latency_ms": 36.43579996423796,
+      "misses": [
+        "q18"
+      ]
+    },
+    {
+      "profile": "ocr",
+      "mode": "hybrid",
+      "questions": "original",
+      "hit_at": {
+        "1": 0.7222222222222222,
+        "3": 0.9444444444444444,
+        "6": 0.9444444444444444,
+        "10": 1.0
+      },
+      "mrr": 0.8302469135802469,
+      "context_recall": 0.9722222222222222,
+      "p50_latency_ms": 30.995549983344972,
+      "misses": []
+    },
+    {
+      "profile": "ocr",
+      "mode": "hybrid_rerank",
+      "questions": "original",
+      "hit_at": {
+        "1": 0.7222222222222222,
+        "3": 0.7777777777777778,
+        "6": 0.9444444444444444,
+        "10": 1.0
+      },
+      "mrr": 0.7925925925925926,
+      "context_recall": 0.9722222222222222,
+      "p50_latency_ms": 3196.4659499935806,
+      "misses": []
+    },
+    {
+      "profile": "ocr",
+      "mode": "bm25",
+      "questions": "paraphrased",
+      "hit_at": {
+        "1": 0.625,
+        "3": 0.75,
+        "6": 0.8125,
+        "10": 0.875
+      },
+      "mrr": 0.7109375,
+      "context_recall": 0.859375,
+      "p50_latency_ms": 0.5322500364854932,
+      "misses": [
+        "q08",
+        "q09"
+      ]
+    },
+    {
+      "profile": "ocr",
+      "mode": "dense",
+      "questions": "paraphrased",
+      "hit_at": {
+        "1": 0.75,
+        "3": 0.875,
+        "6": 0.875,
+        "10": 1.0
+      },
+      "mrr": 0.8303571428571429,
+      "context_recall": 0.875,
+      "p50_latency_ms": 32.10984996985644,
+      "misses": [
+        "q09",
+        "q11"
+      ]
+    },
+    {
+      "profile": "ocr",
+      "mode": "hybrid",
+      "questions": "paraphrased",
+      "hit_at": {
+        "1": 0.75,
+        "3": 0.875,
+        "6": 0.9375,
+        "10": 1.0
+      },
+      "mrr": 0.81875,
+      "context_recall": 0.9375,
+      "p50_latency_ms": 34.194250067230314,
+      "misses": [
+        "q09"
+      ]
+    },
+    {
+      "profile": "ocr",
+      "mode": "hybrid_rerank",
+      "questions": "paraphrased",
+      "hit_at": {
+        "1": 0.6875,
+        "3": 0.8125,
+        "6": 0.875,
+        "10": 1.0
+      },
+      "mrr": 0.7647569444444444,
+      "context_recall": 0.875,
+      "p50_latency_ms": 3300.42470007902,
+      "misses": [
+        "q08",
+        "q09"
+      ]
+    }
+  ],
+  "cases": []
+}

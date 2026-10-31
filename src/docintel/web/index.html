@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Report Q&amp;A</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --panel: #ffffff; --ink: #1d2433; --muted: #5e6778; --line: #e3e6eb;
+    --accent: #12706f; --accent-soft: #e3f1f0; --ok: #1f7a3d; --warn: #9a6200; --warn-soft: #fff4e0;
+    --bad: #b3261e; --info: #1d5fa8; --info-soft: #e6effa; --highlight: rgba(255, 196, 0, .35);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #12151b; --panel: #1b2029; --ink: #e7eaf0; --muted: #9aa3b2; --line: #2b323e;
+      --accent: #4fb3b1; --accent-soft: #173535; --ok: #5cc27f; --warn: #f0b44c; --warn-soft: #2e2516;
+      --bad: #f2867f; --info: #7fb0f0; --info-soft: #172438; --highlight: rgba(255, 196, 0, .30);
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px 16px;
+           border-bottom: 1px solid var(--line); background: var(--panel); }
+  header h1 { font-size: 17px; margin: 0 12px 0 0; }
+  .docs { display: flex; flex-wrap: wrap; gap: 6px; flex: 1; }
+  .chip { font-size: 12px; padding: 3px 9px; border-radius: 999px; background: var(--accent-soft);
+          color: var(--accent); border: 1px solid transparent; }
+  button, .button { font: inherit; border: 1px solid var(--line); background: var(--panel); color: var(--ink);
+                    padding: 7px 12px; border-radius: 8px; cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button:disabled { opacity: .6; cursor: progress; }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; padding: 16px;
+         max-width: 1500px; margin: 0 auto; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+  #thread { display: flex; flex-direction: column; gap: 14px; min-height: 240px; }
+  .question { align-self: flex-end; max-width: 85%; background: var(--accent); color: #fff;
+              padding: 8px 12px; border-radius: 12px 12px 2px 12px; }
+  .answer { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+  .badges { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+  .badge { font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 6px; }
+  .answered { background: var(--accent-soft); color: var(--ok); }
+  .partial { background: var(--warn-soft); color: var(--warn); }
+  .not_found { background: var(--info-soft); color: var(--info); }
+  .grounded { background: var(--accent-soft); color: var(--ok); }
+  .ungrounded { background: var(--warn-soft); color: var(--bad); }
+  .text { white-space: pre-wrap; }
+  .marker { font-size: 11px; font-weight: 700; vertical-align: super; color: var(--accent);
+            cursor: pointer; padding: 0 2px; }
+  .callout { margin-top: 8px; padding: 8px 10px; border-radius: 8px; font-size: 13px; }
+  .conflict { background: var(--warn-soft); color: var(--warn); }
+  .calc { background: var(--bg); color: var(--muted); font-family: ui-monospace, Consolas, monospace; }
+  .cites { margin: 10px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+  .cite { font-size: 13px; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line); cursor: pointer; }
+  .cite:hover, .cite.active { border-color: var(--accent); }
+  .cite .quote { color: var(--muted); display: block; margin-top: 2px; }
+  .ok { color: var(--ok); } .bad { color: var(--bad); }
+  .warnings { margin-top: 8px; font-size: 12px; color: var(--warn); }
+  .meta { margin-top: 8px; font-size: 12px; color: var(--muted); }
+  form.ask { display: flex; gap: 8px; margin-top: 14px; }
+  form.ask input { flex: 1; font: inherit; padding: 9px 12px; border-radius: 8px; border: 1px solid var(--line);
+                   background: var(--panel); color: var(--ink); }
+  .viewer-head { display: flex; justify-content: space-between; gap: 8px; align-items: baseline;
+                 margin-bottom: 10px; color: var(--muted); font-size: 13px; }
+  .page { position: relative; }
+  .page img { width: 100%; display: block; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+  .page .box { position: absolute; border: 2px solid #e0a800; background: var(--highlight); border-radius: 3px;
+               pointer-events: none; }
+  .empty { color: var(--muted); font-size: 14px; }
+  .examples button { font-size: 13px; margin: 4px 4px 0 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Report Q&amp;A</h1>
+  <div class="docs" id="docs"></div>
+  <label class="button">Upload PDF<input id="upload" type="file" accept="application/pdf" hidden></label>
+  <button id="reset" type="button">New conversation</button>
+</header>
+<main>
+  <section class="panel">
+    <div id="thread">
+      <div class="empty" id="intro">
+        Ask about the ingested reports. Every answer cites its page; click a citation to see it.
+        <div class="examples">
+          <button type="button">How many electric trucks were added in 2025?</button>
+          <button type="button">What was revenue in Q4 2025?</button>
+          <button type="button">What dividend was declared for 2025?</button>
+        </div>
+      </div>
+    </div>
+    <form class="ask" id="ask">
+      <input id="question" autocomplete="off" placeholder="Ask a question about the report" maxlength="1000">
+      <button class="primary" id="send">Ask</button>
+    </form>
+  </section>
+  <section class="panel">
+    <div class="viewer-head"><span id="viewer-title">Cited page</span><span id="viewer-meta"></span></div>
+    <div class="page" id="page"><p class="empty">Click a citation to show the page it comes from.</p></div>
+  </section>
+</main>
+<script>
+const history = [];
+const $ = (id) => document.getElementById(id);
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;  // always text, never HTML
+  return node;
+}
+
+async function api(path, options) {
+  const response = await fetch(path, options);
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    throw new Error(body.detail || `Request failed (${response.status})`);
+  }
+  return response.status === 204 ? null : response.json();
+}
+
+async function loadDocuments() {
+  const docs = await api("/api/documents");
+  const box = $("docs");
+  box.replaceChildren(...(docs.length ? docs.map((d) => el("span", "chip", `${d.title} · ${d.page_count} p`))
+                                       : [el("span", "empty", "No documents ingested yet")]));
+}
+
+function renderAnswer(answer) {
+  const card = el("div", "answer");
+  const labels = { answered: "Answered", partial: "Partially answered", not_found: "Not in the documents" };
+  const badges = el("div", "badges");
+  badges.append(el("span", `badge ${answer.status}`, labels[answer.status]));
+  badges.append(el("span", `badge ${answer.grounded ? "grounded" : "ungrounded"}`,
+                   answer.grounded ? "Citations verified" : "Check citations"));
+  card.append(badges);
+
+  const citations = new Map(answer.citations.map((c) => [c.source_id, c]));
+  const text = el("div", "text");
+  for (const part of answer.text.split(/(\[S\d+\])/)) {
+    const match = part.match(/^\[(S\d+)\]$/);
+    if (!match) { text.append(document.createTextNode(part)); continue; }
+    const citation = citations.get(match[1]);
+    const marker = el("span", "marker", citation ? `p.${citation.page}` : match[1]);
+    if (citation) marker.onclick = () => showPage(citation, card);
+    text.append(marker);
+  }
+  card.append(text);
+
+  for (const conflict of answer.conflicts) card.append(el("div", "callout conflict", `Conflict: ${conflict.summary}`));
+  if (answer.calculation) card.append(el("div", "callout calc", `Calculated: ${answer.calculation}`));
+
+  if (answer.citations.length) {
+    const list = el("ul", "cites");
+    for (const c of answer.citations) {
+      const item = el("li", "cite");
+      item.dataset.source = c.source_id;
+      item.append(el("span", c.verified ? "ok" : "bad", c.verified ? "✓ " : "✗ "));
+      item.append(document.createTextNode(`Page ${c.page}${c.label ? " · " + c.label : ""}`));
+      if (c.quote) item.append(el("span", "quote", `“${c.quote}”`));
+      item.onclick = () => showPage(c, card);
+      list.append(item);
+    }
+    card.append(list);
+  }
+  if (answer.warnings.length) {
+    const box = el("div", "warnings");
+    for (const warning of answer.warnings) box.append(el("div", "", `⚠ ${warning}`));
+    card.append(box);
+  }
+  const seconds = ((answer.timings_ms.total || 0) / 1000).toFixed(1);
+  card.append(el("div", "meta", `${seconds} s · $${answer.usage.cost_usd.toFixed(4)} · ${answer.model || ""}`));
+  return card;
+}
+
+function showPage(citation, card) {
+  card.querySelectorAll(".cite").forEach((n) => n.classList.toggle("active", n.dataset.source === citation.source_id));
+  $("viewer-title").textContent = `${citation.doc_title} — page ${citation.page}`;
+  $("viewer-meta").textContent = citation.label || citation.kind.replace("_", " ");
+  const img = el("img");
+  img.alt = `Page ${citation.page}`;
+  img.src = `/api/documents/${encodeURIComponent(citation.doc_id)}/pages/${citation.page}.png`;
+  const page = $("page");
+  page.replaceChildren(img);
+  img.onload = () => {
+    if (!citation.bbox) return;
+    const pageWidthPt = img.naturalWidth * 72 / 110, pageHeightPt = img.naturalHeight * 72 / 110;  // rendered at 110 dpi
+    const box = el("div", "box");
+    box.style.left = `${100 * citation.bbox.x0 / pageWidthPt}%`;
+    box.style.top = `${100 * citation.bbox.y0 / pageHeightPt}%`;
+    box.style.width = `${100 * (citation.bbox.x1 - citation.bbox.x0) / pageWidthPt}%`;
+    box.style.height = `${100 * (citation.bbox.y1 - citation.bbox.y0) / pageHeightPt}%`;
+    page.append(box);
+    box.scrollIntoView({ block: "center", behavior: "smooth" });
+  };
+}
+
+async function ask(question) {
+  $("intro")?.remove();
+  const thread = $("thread");
+  thread.append(el("div", "question", question));
+  const pending = el("div", "answer empty", "Searching the report and checking sources …");
+  thread.append(pending);
+  $("send").disabled = true;
+  try {
+    const answer = await api("/api/ask", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question, history: history.slice(-6) }),
+    });
+    pending.replaceWith(renderAnswer(answer));
+    history.push({ question, answer: answer.text });
+    const first = answer.citations[0];
+    if (first) showPage(first, thread.lastElementChild);
+  } catch (error) {
+    pending.className = "answer bad";
+    pending.textContent = error.message;
+  } finally {
+    $("send").disabled = false;
+  }
+}
+
+$("ask").onsubmit = (event) => {
+  event.preventDefault();
+  const question = $("question").value.trim();
+  if (question.length < 2) return;
+  $("question").value = "";
+  ask(question);
+};
+document.querySelectorAll(".examples button").forEach((b) => b.onclick = () => ask(b.textContent));
+$("reset").onclick = () => { history.length = 0; $("thread").replaceChildren(); };
+$("upload").onchange = async (event) => {
+  const file = event.target.files[0];
+  if (!file) return;
+  const chips = $("docs");
+  chips.append(el("span", "chip", `Ingesting ${file.name} … (charts and scans take a minute)`));
+  const form = new FormData();
+  form.append("file", file);
+  try { await api("/api/documents", { method: "POST", body: form }); }
+  catch (error) { alert(error.message); }
+  event.target.value = "";
+  loadDocuments();
+};
+loadDocuments().catch((error) => $("docs").replaceChildren(el("span", "bad", error.message)));
+</script>
+</body>
+</html>

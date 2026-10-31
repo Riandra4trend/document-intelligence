@@ -1,0 +1,80 @@
+[project]
+name = "docintel"
+version = "0.1.0"
+description = "Grounded question answering over annual-report PDFs with verifiable citations and honest refusals."
+readme = "README.md"
+requires-python = ">=3.11,<3.14"
+dependencies = [
+    "anthropic>=2.3.0",
+    "fastapi>=0.162.0",
+    "fastembed>=0.9.1",
+    "numpy>=2.4.6",
+    "pydantic>=2.14.2",
+    "pydantic-settings>=2.16.2",
+    "pymupdf>=2.0",
+    "python-multipart>=0.0.32",
+    "pyyaml>=6.0.3",
+    "rapidfuzz>=3.14.6",
+    "rapidocr-onnxruntime>=1.4.4",
+    "rich>=15.0.0",
+    "typer>=0.27.3",
+    "uvicorn>=0.54.0",
+]
+
+[project.scripts]
+docintel = "docintel.cli:app"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/docintel"]
+
+[dependency-groups]
+dev = [
+    "httpx>=0.28.1",
+    "mypy>=2.4.1",
+    "pytest>=9.2.0",
+    "ruff>=0.17.3",
+    "types-pyyaml>=6.0.12.20260906",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["src", "."]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "N", "PTH", "RET", "C4", "PL"]
+ignore = [
+    "PLR0913",  # explicit keyword-only constructors are clearer than parameter objects here
+    "PLR2004",  # thresholds are named where they carry meaning; small literals stay inline
+    "PLC0415",  # heavy optional models (OCR, embeddings) are imported lazily on first use
+]
+
+[tool.ruff.lint.pycodestyle]
+max-line-length = 110  # the formatter wraps code at 100; prose in docstrings may run slightly longer
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["PLR2004", "S101"]
+"src/docintel/cli.py" = ["PLR0917"]  # Typer maps every option to a parameter
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+warn_unreachable = true
+mypy_path = "src"
+packages = ["docintel"]
+untyped_calls_exclude = ["pymupdf"]  # PyMuPDF ships only partial annotations
+
+[[tool.mypy.overrides]]
+module = ["pymupdf.*", "fastembed.*", "rapidocr_onnxruntime.*", "rapidfuzz.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+markers = [
+    "integration: exercises the real PDF and local models (offline, slower)",
+]

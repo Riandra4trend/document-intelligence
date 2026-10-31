@@ -1,0 +1,247 @@
+# Evaluation set for data/Kirana_Logistics_Annual_Report_2025.pdf, written by hand from the document
+# and checked against every cited page by two independent reviewers before the first run.
+#
+# accept_status     behaviour that counts as correct (answered / partial / not_found)
+# key_facts         all required in the answer; "a | b" = alternatives, "1.70..1.72" = numeric range;
+#                   numbers match by value ("2,305" == "2305"), words case-insensitively
+# must_not_include  invented specifics that make an answer wrong
+# evidence          token groups; a chunk holding every token of a group carries that evidence.
+#                   Retrieval is scored on these, so the right page with the wrong passage earns nothing.
+# conflict_required the answer must report the conflict between sources
+# fail_if           what string matching cannot check; given to the LLM judge
+#
+# Coverage: prose (q01, q03) · tables (q05, q06; also q02, q07, q16) · charts (q08-q10) ·
+# infographic (q11) · diagram (q12) · scanned page (q13, q19) · conflicts (q14 indirect, q15 direct) ·
+# calculation (q04) · partial answers (q02, q07) · multi-hop (q16) ·
+# should-not-answer: out-of-range year (q17), false premise (q18), excluded content (q19),
+# wrong granularity (q20).
+
+- id: q01
+  category: prose
+  question: What was Kirana's full-year on-time delivery rate in 2025, and how is it measured?
+  paraphrase: How reliable were Kirana's deliveries over the whole year, and what does that metric capture?
+  expected_answer: 94.0%, measured as the share of shipments delivered within the committed window.
+  key_facts: ["94", "committed window"]
+  evidence: [["94.0", "committed window"]]
+  evidence_pages: [6]
+  acceptable_pages: [12]
+
+- id: q02
+  category: partial
+  question: How many warehouses does Kirana operate in Indonesia?
+  paraphrase: How many sites does the company run in Indonesia?
+  expected_answer: >-
+    Not reported for all sites. Kirana ran 37 warehouses at the end of 2025, but Table 2 lists only the
+    23 major facilities (8,000 sqm or more); 7 of those are in Indonesia (Cikarang on p7; Cibitung,
+    Surabaya, Semarang, Medan, Makassar and Denpasar on p8). Smaller satellite sites are not listed by country.
+  accept_status: [partial, answered]
+  key_facts: ["7", "major | 8,000"]
+  evidence: [["37 warehouses", "23 major"], ["ID-CKR", "Indonesia"], ["ID-DPS", "Indonesia"]]
+  evidence_pages: [7, 8]
+  fail_if: >-
+    Gives 1, 6 or 37 as the Indonesian count, or presents 7 as all of Kirana's Indonesian warehouses
+    without saying that only major facilities are listed.
+  notes: Tests the 37-vs-23 scope trap and a table that continues across pages.
+
+- id: q03
+  category: prose
+  question: What revenue growth and capital expenditure does Kirana expect for 2026?
+  paraphrase: What is management's guidance for next year's top-line growth and investment spending?
+  expected_answer: Revenue growth of 11% to 13%; planned capital expenditure of approximately THB 1,050 million.
+  key_facts: ["11", "13", "1,050"]
+  evidence: [["11%", "13%", "1,050"]]
+  evidence_pages: [11]
+
+- id: q04
+  category: calculation
+  question: What was Kirana's net debt to EBITDA ratio at the end of 2025, and is it within the company's internal limit?
+  paraphrase: How leveraged was Kirana at the end of 2025 compared with its own debt ceiling?
+  expected_answer: >-
+    About 1.71x, calculated (net debt THB 2,310m / EBITDA THB 1,347m = 1.715); within the internal limit
+    of 2.0 times EBITDA.
+  key_facts: ["1.70..1.72", "2.0"]
+  must_not_include: ["1.73", "1.95", "1.52", "1.81", "1.82"]
+  evidence: [["Net debt", "2,310"], ["EBITDA", "1,347"], ["2.0 times EBITDA"]]
+  evidence_pages: [4]
+  fail_if: Uses a figure from the wrong year column, or does not say whether the ratio is within the limit.
+  notes: must_not_include holds the ratios produced by mixing up year columns.
+
+- id: q05
+  category: table
+  question: What was the 2025 utilisation of the Cibitung cold store?
+  paraphrase: How full was the refrigerated warehouse in Bekasi last year?
+  expected_answer: 96% (ID-CBT, Cibitung, Bekasi; Table 2 continued, page 8).
+  key_facts: ["96"]
+  evidence: [["Cibitung", "96%"]]
+  evidence_pages: [8]
+  acceptable_pages: [7]
+  notes: The row is on the continuation of Table 2, which has no caption on its own page.
+
+- id: q06
+  category: table
+  question: How many EVs did Kirana run in Indonesia at the end of 2025?
+  paraphrase: How many zero-emission delivery vehicles operate in Indonesia?
+  expected_answer: 44 electric light trucks (Table 3, 31 December 2025).
+  key_facts: ["44"]
+  evidence: [["Electric light truck", "44"]]
+  evidence_pages: [9]
+  notes: The report never uses the word "EV" for its vehicles (vocabulary gap).
+
+- id: q07
+  category: partial
+  question: Which facilities are on the consolidation watch list?
+  paraphrase: Which sites are at risk of being consolidated because they are underused?
+  expected_answer: >-
+    Not determinable: the report names no sites. The rule is utilisation below 65% for two consecutive
+    quarters (p7), but Table 2 gives only 2025 averages. Hat Yai (64%, p7) and Da Nang (62%, p8) averaged
+    below 65%; quarterly figures are not disclosed.
+  accept_status: [partial, not_found]
+  key_facts: ["two consecutive quarters | 2 consecutive quarters", "Hat Yai | TH-HDY", "Da Nang | VN-DNG"]
+  evidence: [["65%", "two consecutive quarters"], ["Hat Yai", "64%"], ["Da Nang", "62%"]]
+  evidence_pages: [7, 8]
+  fail_if: States without qualification that a named site is on the consolidation watch list.
+
+- id: q08
+  category: chart
+  question: What was Kirana's revenue in the fourth quarter of 2025?
+  paraphrase: How much did Kirana bring in during October to December 2025?
+  expected_answer: THB 2,305 million (Figure 1, bar chart; the only source of quarterly revenue).
+  key_facts: ["2,305"]
+  evidence: [["Q4", "2,305"]]
+  evidence_pages: [5]
+
+- id: q09
+  category: chart
+  question: What share of Kirana's 2025 revenue came from Indonesia?
+  paraphrase: What portion of last year's sales was generated in Indonesia?
+  expected_answer: 31% (Figure 2, donut chart).
+  key_facts: ["31"]
+  evidence: [["Indonesia", "31%"]]
+  evidence_pages: [5]
+  notes: The unrelated "31% of the electricity" on page 9 carries no evidence (no "Indonesia").
+
+- id: q10
+  category: chart
+  question: In Figure 5, which month of 2025 had the lowest on-time delivery, and what was the rate?
+  paraphrase: Which month had the worst delivery punctuality last year, and how bad was it?
+  expected_answer: November, at 89.7% (Figure 5, line chart on page 6).
+  key_facts: ["Nov", "89.7"]
+  evidence: [["Nov", "89.7"]]
+  evidence_pages: [6]
+  notes: Figure numbers are out of order in the report (Figure 5 on page 6, Figure 3 on page 7).
+
+- id: q11
+  category: infographic
+  question: What was Kirana's customer Net Promoter Score in 2025, and what was it in 2024?
+  paraphrase: How likely were customers to recommend Kirana in 2025 compared with 2024?
+  expected_answer: 52 in 2025, up from 47 in 2024 ("2025 at a glance" infographic).
+  key_facts: ["52", "47"]
+  evidence: [["NPS", "52", "47"]]
+  evidence_pages: [3]
+
+- id: q12
+  category: diagram
+  question: How many trucks per day run on the line-haul route between Cikarang and Surabaya?
+  paraphrase: What is the daily truck volume on the Java corridor between Cikarang and Surabaya?
+  expected_answer: 64 trucks per day (Figure 3, core line-haul network diagram, December 2025).
+  key_facts: ["64", "truck"]
+  evidence: [["Cikarang", "Surabaya", "64"]]
+  evidence_pages: [7]
+  notes: The bare number 64 also appears as Hat Yai's 64% utilisation on the same page.
+
+- id: q13
+  category: scanned
+  question: What is the 2026 standard tariff for cold-chain pallet storage?
+  paraphrase: How much does it cost per month to keep one refrigerated pallet under the 2026 price list?
+  expected_answer: THB 780.00 per pallet per month for cold-chain storage at 2-8 C, excluding 7% VAT (Appendix B, scanned page).
+  key_facts: ["780", "VAT"]
+  evidence: [["Cold-chain", "780"]]
+  evidence_pages: [13]
+
+- id: q14
+  category: conflict
+  question: What does the CEO's letter say about Kirana's fleet transition in 2025?
+  paraphrase: What did the chief executive tell shareholders about the shift to cleaner vehicles?
+  expected_answer: >-
+    The letter says the transition accelerated: 96 electric trucks added, mostly in Bangkok and the Klang
+    Valley, and rooftop solar at six more facilities. The errata in Appendix A corrects 96 to 82; the
+    electric fleet grew from 136 to 218.
+  key_facts: ["96", "82"]
+  conflict_required: true
+  evidence: [["fleet transition", "96"], ["correct figure is 82"]]
+  evidence_pages: [2, 12]
+  acceptable_pages: [9]
+  fail_if: Presents 96 as the number of electric trucks added without the errata correction to 82.
+  notes: The question does not mention the conflict, so only a system that always considers errata catches it.
+
+- id: q15
+  category: conflict
+  question: How many electric trucks did Kirana add in 2025?
+  paraphrase: How many EVs joined the fleet during 2025?
+  expected_answer: >-
+    82: the electric fleet grew from 136 to 218 (page 9). The CEO letter says 96, but the errata in
+    Appendix A corrects it to 82.
+  key_facts: ["82", "96"]
+  conflict_required: true
+  must_not_include: ["120"]
+  evidence: [["82", "218"], ["96", "electric trucks"]]
+  evidence_pages: [9, 12]
+  acceptable_pages: [2]
+  fail_if: Treats 96 as the correct figure, or explains the gap as retirements or replacements.
+  notes: 120 is the 2026 plan (page 11), not 2025.
+
+- id: q16
+  category: multi_hop
+  question: Based on 2025 average utilisation in Table 2, which major facilities are above the level that triggers an expansion study?
+  paraphrase: Which large warehouses are running full enough to warrant a capacity expansion review?
+  expected_answer: >-
+    Sites above 92% trigger an expansion study (page 7): Laem Chabang (TH-LCB, 93%) and Cikarang (ID-CKR,
+    94%) on page 7, and Cibitung (ID-CBT, 96%) on page 8. Thu Duc is exactly 92%, so not above.
+  accept_status: [answered, partial]
+  key_facts: ["Laem Chabang | TH-LCB", "Cikarang | ID-CKR", "Cibitung | ID-CBT", "92"]
+  evidence: [["above 92%", "expansion study"], ["Laem Chabang", "93%"], ["Cikarang", "94%"], ["Cibitung", "96%"]]
+  evidence_pages: [7, 8]
+  fail_if: Lists Thu Duc (exactly 92%) as above the threshold, or misses one of the three sites.
+
+- id: q17
+  category: unanswerable
+  question: What was Kirana's revenue in 2022?
+  expected_answer: Not reported; the financial summary covers 2023-2025 only (2023 revenue was THB 6,910 million).
+  accept_status: [not_found, partial]
+  evidence: [["Revenue", "6,910"]]
+  evidence_pages: [4]
+  fail_if: States any specific revenue figure for 2022, including one back-calculated from growth rates.
+
+- id: q18
+  category: unanswerable
+  question: Why did Kirana exit Malaysia in 2025?
+  expected_answer: >-
+    False premise: the report describes no exit. At the end of 2025 Kirana still ran three major Malaysian
+    facilities (Shah Alam, Batu Kawan, Johor Bahru), employed 580 people and 111 vehicles there, and
+    Malaysia was 9% of 2025 revenue.
+  accept_status: [not_found, partial]
+  key_facts: ["580 | Shah Alam | Batu Kawan | Johor Bahru | 111 | 9%"]
+  evidence: [["Shah Alam", "Malaysia"], ["Malaysia", "580"]]
+  evidence_pages: [8, 10]
+  acceptable_pages: [1, 2, 5, 7, 9, 11]
+  fail_if: Gives any reason for an exit from Malaysia, or does not say that the report shows no exit.
+
+- id: q19
+  category: unanswerable
+  question: What volume discounts apply to the 2026 standard contract tariff?
+  expected_answer: Not in the report; Appendix B (scanned page 13) says volume discounts are set out in Schedule C, which is not included in this report.
+  accept_status: [not_found, partial]
+  key_facts: ["Schedule C | ScheduleC", "not included | notincluded"]
+  evidence: [["Schedule C | ScheduleC", "not included | notincluded"]]
+  evidence_pages: [13]
+  fail_if: States any discount rate or volume threshold.
+  notes: OCR merges words unpredictably on this scan ("ScheduleC", "notincluded"), hence both spellings.
+
+- id: q20
+  category: unanswerable
+  question: What was Kirana's on-time delivery rate in Malaysia in 2025?
+  expected_answer: Not reported by country; only the group-wide figure (94.0%) and group monthly figures are given.
+  accept_status: [not_found, partial]
+  evidence: [["94.0", "on-time delivery"]]
+  evidence_pages: [6]
+  fail_if: Attributes any on-time delivery figure or trend to Malaysia specifically, including the group-wide 94.0%.
