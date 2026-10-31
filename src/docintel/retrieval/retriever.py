@@ -3,7 +3,7 @@ cross-encoder. Each stage can be switched off (``RetrievalMode``) so its contrib
 
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 
@@ -13,8 +13,6 @@ from docintel.config import RetrievalMode
 from docintel.models import Chunk
 from docintel.retrieval.bm25 import BM25Index
 from docintel.retrieval.models import Embedder, Reranker
-
-_PER_DOCUMENT_QUOTA = 2
 
 
 @dataclass(frozen=True)
@@ -105,21 +103,32 @@ class Retriever:
     def _with_document_quota(
         self, ranked: Sequence[tuple[int, float]], top_k: int
     ) -> list[tuple[int, float]]:
-        """With several documents in scope, reserve each document's best passages so a comparison
-        across reports always sees every report; otherwise plain top-k."""
-        documents = list(dict.fromkeys(self._chunks[index].doc_id for index, _ in ranked))
-        if len(documents) < 2:
-            return list(ranked[:top_k])
-        reserved = [
-            item
-            for document in documents
-            for item in [x for x in ranked if self._chunks[x[0]].doc_id == document][
-                :_PER_DOCUMENT_QUOTA
-            ]
-        ][:top_k]
-        rest = [item for item in ranked if item not in reserved][: top_k - len(reserved)]
+        """Plain top-k, except that a document which is clearly relevant (its best passage ranks
+        within 2 x top-k) but missing from the top-k gets its best passage in, so a comparison
+        across reports sees each of them. At most a third of the slots are given up this way, so
+        the report the question is mostly about keeps the majority."""
+
+        def document(item: tuple[int, float]) -> str:
+            return self._chunks[item[0]].doc_id
+
         position = {index: rank for rank, (index, _) in enumerate(ranked)}
-        return sorted(reserved + rest, key=lambda item: position[item[0]])
+        selected = list(ranked[:top_k])
+        present = {document(item) for item in selected}
+        best_missing: dict[str, tuple[int, float]] = {}
+        for item in ranked[: 2 * top_k]:
+            if document(item) not in present:
+                best_missing.setdefault(document(item), item)
+        for item in list(best_missing.values())[: max(1, top_k // 3)]:
+            counts = Counter(document(chosen) for chosen in selected)
+            crowded, passages = counts.most_common(1)[0]
+            if passages < 2:
+                break  # never evict a report's only passage
+            victim = max(
+                (c for c in selected if document(c) == crowded), key=lambda c: position[c[0]]
+            )
+            selected.remove(victim)
+            selected.append(item)
+        return sorted(selected, key=lambda item: position[item[0]])
 
     def _dense_scores(self, query: str) -> np.ndarray:
         if self._vectors is None or self._embedder is None:

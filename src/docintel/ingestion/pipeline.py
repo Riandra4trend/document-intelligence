@@ -48,6 +48,8 @@ _PLACEHOLDER_TITLES = {"", "untitled", "(unspecified)", "unknown", "none"}
 _TABLE_REFERENCE = re.compile(r"(table|exhibit|schedule)\s+[A-Z]?\d+[A-Za-z]?", re.IGNORECASE)
 _SCOPE_NOTE_MAX_CHARS = 600
 _BROKEN_TEXT_RATIO = 0.05
+_COLUMN_SLACK_PT = 5.0
+_MIN_COLUMN_ITEMS = 3  # items needed on each side of the middle to call a page two-column
 
 
 @dataclass(frozen=True)
@@ -114,15 +116,7 @@ class IngestionPipeline:
     def run(self, pdf_path: Path) -> IngestedDocument:
         pdf_bytes = pdf_path.read_bytes()
         sha256 = hashlib.sha256(pdf_bytes).hexdigest()
-        try:
-            doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
-        except (pymupdf.FileDataError, RuntimeError) as exc:
-            raise IngestionError(f"Cannot open {pdf_path.name} as a PDF: {exc}") from exc
-        with doc:
-            if doc.needs_pass:
-                raise IngestionError(f"{pdf_path.name} is password-protected.")
-            if doc.page_count == 0:
-                raise IngestionError(f"{pdf_path.name} has no pages.")
+        with _open_normalised(pdf_bytes, pdf_path.name) as doc:
             style = DocumentStyle.analyze(doc)
             title = _document_title(doc, pdf_path, style)
             doc_id = _document_id(pdf_path, sha256)
@@ -166,10 +160,10 @@ class IngestionPipeline:
         """Lay out one page; never let an odd page abort the document. A page whose text layer is
         unreadable, or whose layout analysis fails, is transcribed as a whole-page image instead."""
         number = page.number + 1
-        if _has_broken_text_layer(page):
-            note = f"Page {number}: unreadable text layer (unmapped font); handled as an image."
-            return self._whole_page(page), None, [note]
         try:
+            if _has_broken_text_layer(page):
+                note = f"Page {number}: unreadable text layer (unmapped font); handled as an image."
+                return self._whole_page(page), None, [note]
             items, last_table = self._layout_page(page, style, previous_table)
         except Exception as exc:  # isolation boundary: one bad page must not fail the document
             logger.exception("Layout analysis failed on page %d", number)
@@ -206,12 +200,9 @@ class IngestionPipeline:
         tables = extract_tables(page, lines, previous_table)
         claimed = [table.rect for table in tables]
         claimed += [table.caption_rect for table in tables if table.caption_rect is not None]
-        native_words = sum(
-            len(line.text.split()) for line in lines if not _inside(line.rect, claimed)
-        )
         regions = find_visual_regions(
             page,
-            native_word_count=native_words,
+            text_lines=[line for line in lines if not _inside(line.rect, claimed)],
             table_rects=[table.rect for table in tables],
             ignored_images=style.repeated_images,
         )
@@ -242,8 +233,7 @@ class IngestionPipeline:
                 if level
                 else _Paragraph(block.rect, block.text)
             )
-        items.sort(key=lambda item: (round(item.rect.y0), item.rect.x0))
-        return items, (tables[-1] if tables else None)
+        return _reading_order(items, page.rect), (tables[-1] if tables else None)
 
     def _transcribe(
         self, placed: Sequence[_Placed], pages: Sequence[tuple[int, list[_PageItem]]], title: str
@@ -406,6 +396,54 @@ def _nearest_region(rect: pymupdf.Rect, regions: Sequence[pymupdf.Rect]) -> int 
         if gap <= _CAPTION_GAP_PT and (best is None or gap < best[0]):
             best = (gap, index)
     return best[1] if best else None
+
+
+def _open_normalised(pdf_bytes: bytes, name: str) -> pymupdf.Document:
+    """Open the PDF and remove page rotation, so text, images, drawings and renders all share one
+    coordinate space (the displayed one, which the web UI's page images also use)."""
+    try:
+        doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
+    except (pymupdf.FileDataError, RuntimeError) as exc:
+        raise IngestionError(f"Cannot open {name} as a PDF: {exc}") from exc
+    if doc.needs_pass:
+        doc.close()
+        raise IngestionError(f"{name} is password-protected.")
+    if doc.page_count == 0:
+        doc.close()
+        raise IngestionError(f"{name} has no pages.")
+    rotated = [page for page in doc.pages() if page.rotation]
+    if not rotated:
+        return doc
+    for page in rotated:
+        page.remove_rotation()
+    normalised = pymupdf.open(stream=doc.tobytes(), filetype="pdf")  # reload: geometry is cached
+    doc.close()
+    return normalised
+
+
+def _reading_order(items: Sequence[_PageItem], page_rect: pymupdf.Rect) -> list[_PageItem]:
+    """Top to bottom; on a two-column page, the left column before the right one between
+    full-width items (titles, tables, figures) that span both."""
+
+    def by_position(item: _PageItem) -> tuple[int, float]:
+        return round(item.rect.y0), item.rect.x0
+
+    middle = (page_rect.x0 + page_rect.x1) / 2
+    left = [item for item in items if item.rect.x1 <= middle + _COLUMN_SLACK_PT]
+    right = [i for i in items if i not in left and i.rect.x0 >= middle - _COLUMN_SLACK_PT]
+    if len(left) < _MIN_COLUMN_ITEMS or len(right) < _MIN_COLUMN_ITEMS:
+        return sorted(items, key=by_position)
+    spanning = sorted((i for i in items if i not in left and i not in right), key=by_position)
+    ordered: list[_PageItem] = []
+    pending_left, pending_right = sorted(left, key=by_position), sorted(right, key=by_position)
+    for barrier in [*spanning, None]:
+        limit = barrier.rect.y0 if barrier is not None else float("inf")
+        for column in (pending_left, pending_right):
+            while column and column[0].rect.y0 < limit:
+                ordered.append(column.pop(0))
+        if barrier is not None:
+            ordered.append(barrier)
+    return ordered
 
 
 def _inside(rect: pymupdf.Rect, regions: Sequence[pymupdf.Rect]) -> bool:

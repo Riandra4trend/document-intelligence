@@ -11,12 +11,13 @@ from dataclasses import dataclass
 
 import pymupdf
 
-from docintel.ingestion.layout import overlap_fraction
+from docintel.ingestion.layout import TextLine, overlap_fraction
 from docintel.models import ContentKind
 
 _MIN_FIGURE_AREA = 0.02  # of the page: ignores logos, icons and bullets
 _MIN_FIGURE_SIDE_PT = 36.0
 _SCANNED_MAX_NATIVE_WORDS = 20
+_BACKGROUND_MIN_WORDS = 20  # native words printed over a raster image that make it a background
 _SCANNED_MIN_IMAGE_COVER = 0.5
 _MIN_VECTOR_PATHS = 8  # a chart has many paths; table shading and boxes have one or two
 _MIN_VECTOR_AREA = 0.03
@@ -35,17 +36,19 @@ class VisualRegion:
 def find_visual_regions(
     page: pymupdf.Page,
     *,
-    native_word_count: int,
+    text_lines: Sequence[TextLine],
     table_rects: Sequence[pymupdf.Rect],
     ignored_images: Collection[int] = frozenset(),
 ) -> list[tuple[pymupdf.Rect, ContentKind]]:
+    """``text_lines`` is the page's native body text (no furniture, no tables)."""
     page_area = page.rect.width * page.rect.height
     images = _image_rects(page, ignored_images)
+    native_words = sum(len(line.text.split()) for line in text_lines)
     image_cover = sum(_area(rect) for rect in images) / page_area  # tiled scans count in full
     if (
         images
-        and native_word_count < _SCANNED_MAX_NATIVE_WORDS
-        and (image_cover >= _SCANNED_MIN_IMAGE_COVER)
+        and native_words < _SCANNED_MAX_NATIVE_WORDS
+        and image_cover >= _SCANNED_MIN_IMAGE_COVER
     ):
         # The scanned area itself, so native page furniture around it is not transcribed twice.
         scan = pymupdf.Rect(images[0])
@@ -58,9 +61,16 @@ def find_visual_regions(
         for rect in images
         if _area(rect) >= _MIN_FIGURE_AREA * page_area
         and min(rect.width, rect.height) >= _MIN_FIGURE_SIDE_PT
+        # A photo with readable native text printed over it is a background, not a figure:
+        # treating it as one would replace extractable text with a transcription.
+        and _words_inside(rect, text_lines) < _BACKGROUND_MIN_WORDS
     ]
     figures += _vector_graphics(page, table_rects, page_area)
     return [(rect, ContentKind.FIGURE) for rect in _merge_overlapping(figures)]
+
+
+def _words_inside(rect: pymupdf.Rect, lines: Sequence[TextLine]) -> int:
+    return sum(len(line.text.split()) for line in lines if overlap_fraction(line.rect, rect) > 0.5)
 
 
 def render_png(page: pymupdf.Page, rect: pymupdf.Rect, dpi: int) -> bytes:

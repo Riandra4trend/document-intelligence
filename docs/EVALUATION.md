@@ -68,10 +68,10 @@ over the 18 questions that need evidence.
 
 | Step | Change | Why | Measured effect |
 |---|---|---|---|
-| 0 | Baseline: text layer + tables, dense retrieval | Working end to end first | Coverage 11/18. Context recall 0.56 on report wording, 0.62 on paraphrases. Every chart, infographic, diagram and scan question unanswerable. |
-| 1 | + local OCR for images and the scanned page | 7 questions had no extractable evidence | Coverage **18/18**. Dense context recall 0.94 / 0.88. |
-| 2 | + BM25, fused with dense by reciprocal rank fusion | Dense missed exact figures and codes; BM25 misses paraphrases | Hybrid context recall **0.97 / 0.94**, versus BM25 1.00 / 0.86 and dense 0.94 / 0.88: best on paraphrases, near-best on report wording. |
-| 3 | Tried a cross-encoder reranker (MiniLM-L-6/L-12, bge-reranker-base) | The usual next step | No gain on report wording (0.97). **Worse** on paraphrases (0.88). +1.5–3 s per query on CPU. Off by default. |
+| 0 | Baseline: text layer + tables, dense retrieval | Working end to end first | Coverage 11/18. Context recall 0.56 on report wording, 0.56 on paraphrases. Every chart, infographic, diagram and scan question unanswerable. |
+| 1 | + local OCR for images and the scanned page | 7 questions had no extractable evidence | Coverage **18/18**. Dense context recall 0.94 / 0.83. |
+| 2 | + BM25, fused with dense by reciprocal rank fusion | Dense missed exact figures and codes; BM25 misses paraphrases | Hybrid context recall **0.97 / 0.89**, versus BM25 1.00 / 0.82 and dense 0.94 / 0.83: best on paraphrases, near-best on report wording. |
+| 3 | Tried a cross-encoder reranker (MiniLM-L-6/L-12, bge-reranker-base) | The usual next step | No gain on report wording (0.97). **Worse** on paraphrases (0.83). +1.7 s per query on CPU. Off by default. |
 | 4 | Context additions: errata always, table siblings, tables beside retrieved prose | q06 never reached the model's context in any mode: only the electric-fleet prose ranked, and Table 3 holds the number | q06 now in context in every hybrid and BM25 run; nothing missing from context on report wording. |
 | 5 | Table scope notes | "37 warehouses, Table 2 lists only the 23 major ones" lived in a separate paragraph | Each Table 2 segment now carries the caveat (q02 tests it at answer level) |
 | 6 | Vision transcription of images and scans, with an OCR cross-check | OCR keeps the numbers but loses which label they belong to | Needs an API key. Run `uv run docintel eval` to fill in the vision profile. |
@@ -91,8 +91,10 @@ generated report once a run with an API key exists.
 | Question | Where it fails | Likely cause | Fix it points to |
 |---|---|---|---|
 | q09 paraphrased ("What portion of last year's sales was generated in Indonesia?") | OCR index, hybrid (also BM25 and dense) | OCR turns the donut chart into a bare list ("Malaysia 9% Vietnam 14% …"). Nothing in it says "sales" or "share", so neither search method links it to the question. | The vision transcription adds a summary and atomic facts ("Indonesia accounted for 31% of 2025 revenue"); to be confirmed on the vision run. |
-| q08 paraphrased ("October to December") | BM25 and rerank only | The question has no "Q4"; only dense retrieval links the months to the quarter | Hybrid already covers it; the reason not to run BM25 alone |
-| q18, original wording ("Why did Kirana exit Malaysia?") | Dense only | The evidence is table rows that mention Malaysia; "exit" has no semantic neighbour in them | Hybrid covers it (BM25 matches "Malaysia") |
+| q18 ("Why did Kirana exit Malaysia?") | Hybrid and dense keep one of its two evidence passages; BM25 keeps both on the report's wording | The evidence is two table rows, a Malaysian facility and Malaysian headcount. "Exit" relates to neither, so only one ranks. | One passage is enough to refute the false premise (the key fact accepts either). Expanding entity queries ("Malaysia") would fetch both. |
+| q16 paraphrased ("Which large warehouses are running full enough …?") | BM25 only | The paraphrase avoids "utilisation", "expansion study" and "92%" | Hybrid covers it: dense links "running full" to utilisation |
+| q08 paraphrased ("October to December") | BM25 and rerank | The question has no "Q4"; only dense retrieval links the months to the quarter | Hybrid already covers it; the reason not to run BM25 alone |
+| q11 paraphrased ("How likely were customers to recommend Kirana …?") | Dense only | The infographic's OCR text is a list of tiles; the small embedding model does not connect "recommend" with "NPS" | Hybrid covers it |
 | q08–q13, q19 | Text-only profile | The facts exist only in images and scans | This is the baseline that motivated steps 1 and 6 |
 
 The verifier's known blind spot is tested and documented rather than hidden. A value copied from the right table but

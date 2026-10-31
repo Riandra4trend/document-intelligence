@@ -30,8 +30,8 @@ answer, to test honesty.
 | Check | Result |
 |---|---|
 | The facts needed to answer are captured from the report, charts and the scanned page included | 18 of 18 questions |
-| The right passage reaches the assistant, with questions in the report's own wording | 18 of 18 questions |
-| The same, with questions asked in everyday words | 15 of 16 questions |
+| All the evidence a question needs reaches the assistant, questions in the report's own wording | 17 of 18 questions |
+| The same, with questions asked in everyday words | 16 of 18 questions |
 | Answer accuracy, honest refusals, cost and response time per question | To be measured in the full test run; see below |
 
 These results were measured with the assistant's basic reading mode. The full mode adds an AI reader for charts and

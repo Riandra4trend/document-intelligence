@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import math
 import re
 import unicodedata
@@ -11,7 +12,9 @@ from dataclasses import dataclass
 
 import pymupdf
 
-from docintel.text_utils import normalize_whitespace
+from docintel.text_utils import extract_numbers, normalize_whitespace
+
+logger = logging.getLogger(__name__)
 
 _FURNITURE_BAND = 0.08  # running headers/footers live in the top and bottom 8% of the page
 _PAGE_NUMBER = re.compile(r"^(page\s*)?\d{1,4}(\s*(of|/)\s*\d{1,4})?$", re.IGNORECASE)
@@ -21,6 +24,9 @@ _BOLD_FLAG = 16
 _MAX_HEADING_WORDS = 12
 _BULLETS = ("•", "▪", "◦", "●")
 _REPEATED_IMAGE_PAGES = 3  # an image on this many pages is a logo or background, not content
+_MAX_WATERMARK_WORDS = 4
+_SECTION_NUMBER = re.compile(r"^\d{1,2}(?:\.\d{1,2})*\.?\s+(?=[A-Z])")  # "3.1 Revenue"
+_YEAR = re.compile(r"(?:19|20)\d{2}")
 
 
 @dataclass(frozen=True)
@@ -115,32 +121,52 @@ class DocumentStyle:
     """Document-wide layout facts: page furniture (repeated header/footer text and images such as
     logos), the body font size, and the most prominent text on the first page."""
 
-    furniture_keys: frozenset[str]
+    furniture_keys: frozenset[str]  # running headers and footers (margin bands)
+    watermark_keys: frozenset[str]  # text repeated on most pages anywhere ("DRAFT", "Confidential")
     repeated_images: frozenset[int]  # image xrefs placed on many pages
     body_size: float
     first_page_title: str | None
 
     @classmethod
     def analyze(cls, doc: pymupdf.Document) -> DocumentStyle:
-        text_pages: Counter[str] = Counter()
+        margin_pages: Counter[str] = Counter()
+        anywhere_pages: Counter[str] = Counter()
         image_pages: Counter[int] = Counter()
         sizes: Counter[float] = Counter()
         first_page_lines: list[TextLine] = []
         for page in doc.pages():
-            keys = set()
-            for block in read_lines(page):
-                for line in block:
-                    sizes[line.size] += len(line.text)
-                    if _in_margin_band(line.rect, page.rect):
-                        keys.add(_furniture_key(line.text))
-                    elif page.number == 0:
-                        first_page_lines.append(line)
-            text_pages.update(keys)
-            image_pages.update({image[0] for image in page.get_images(full=True)})
-        threshold = max(2, math.ceil(0.5 * doc.page_count))
-        title_line = max(first_page_lines, key=lambda line: line.size, default=None)
+            try:
+                blocks = read_lines(page)
+                images = {image[0] for image in page.get_images(full=True)}
+            except Exception:  # a page that cannot be read here is isolated later, in layout
+                logger.exception("Style analysis skipped page %d", page.number + 1)
+                continue
+            margin_keys, keys = set(), set()
+            for line in (line for block in blocks for line in block):
+                sizes[line.size] += len(line.text)
+                keys.add(_furniture_key(line.text))
+                if _in_margin_band(line.rect, page.rect):
+                    margin_keys.add(_furniture_key(line.text))
+                elif page.number == 0:
+                    first_page_lines.append(line)
+            margin_pages.update(margin_keys)
+            anywhere_pages.update(keys)
+            image_pages.update(images)
+        margin_threshold = max(2, math.ceil(0.5 * doc.page_count))
+        watermark_threshold = max(3, math.ceil(0.6 * doc.page_count))
+        # Only short repeated text is a watermark; repeated sentences may be real (boilerplate) text.
+        watermarks = frozenset(
+            k
+            for k, n in anywhere_pages.items()
+            if n >= watermark_threshold and len(k.split()) <= _MAX_WATERMARK_WORDS
+        )
+        title_candidates = [
+            line for line in first_page_lines if _furniture_key(line.text) not in watermarks
+        ]
+        title_line = max(title_candidates, key=lambda line: line.size, default=None)
         return cls(
-            furniture_keys=frozenset(key for key, n in text_pages.items() if n >= threshold),
+            furniture_keys=frozenset(k for k, n in margin_pages.items() if n >= margin_threshold),
+            watermark_keys=watermarks,
             repeated_images=frozenset(
                 xref for xref, n in image_pages.items() if n >= _REPEATED_IMAGE_PAGES
             ),
@@ -149,19 +175,25 @@ class DocumentStyle:
         )
 
     def is_furniture(self, line: TextLine, page_rect: pymupdf.Rect) -> bool:
+        key = _furniture_key(line.text)
+        if key in self.watermark_keys:
+            return True
         if not _in_margin_band(line.rect, page_rect):
             return False
-        return _furniture_key(line.text) in self.furniture_keys or bool(
-            _PAGE_NUMBER.match(line.text)
-        )
+        return key in self.furniture_keys or bool(_PAGE_NUMBER.match(line.text))
 
     def heading_level(self, block: TextBlock) -> int | None:
-        """1 for section titles, 2 for sub-headings, None for body text, captions and table text."""
+        """1 for section titles, 2 for sub-headings, None for body text, captions and table text.
+
+        Large text carrying figures ("THB 8,420 m", "41.6 million") is content - a KPI tile - not a
+        heading; numbered section titles ("3.1 Revenue") and years ("Outlook for 2026") are fine."""
         text = block.text
         if (
             is_caption(text)
             or len(text.split()) > _MAX_HEADING_WORDS
             or block.size < self.body_size
+            or _carries_figures(text)
+            or (text.endswith(".") and len(text.split()) > 3)
         ):
             return None
         if block.size >= self.body_size * 1.45:
@@ -169,6 +201,11 @@ class DocumentStyle:
         if block.size >= self.body_size + 1.0 or (block.bold and not text.endswith((".", ","))):
             return 2
         return None
+
+
+def _carries_figures(text: str) -> bool:
+    body = _SECTION_NUMBER.sub("", text)
+    return any(not _YEAR.fullmatch(number) for number in extract_numbers(body))
 
 
 def _in_margin_band(rect: pymupdf.Rect, page_rect: pymupdf.Rect) -> bool:

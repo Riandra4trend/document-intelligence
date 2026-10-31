@@ -71,11 +71,23 @@ def test_full_mode_returns_every_allowed_chunk_in_reading_order() -> None:
     assert [hit.chunk.chunk_id for hit in hits] == ["a1", "a2"]
 
 
-def test_document_quota_keeps_every_document_in_play() -> None:
-    chunks = [make_chunk(f"a{i}", f"revenue revenue revenue {i}", doc_id="doc-a") for i in range(6)]
+def test_document_quota_keeps_every_relevant_document_in_play() -> None:
+    # doc-b's passage ranks 5th: outside the top 3, but within 2 x top-k, so clearly relevant.
+    chunks = [make_chunk(f"a{i}", f"revenue revenue revenue {i}", doc_id="doc-a") for i in range(4)]
     chunks.append(make_chunk("b0", "revenue", doc_id="doc-b"))
     hits = _retriever(chunks).search("revenue", mode=RetrievalMode.BM25, top_k=3)
     assert {hit.chunk.doc_id for hit in hits} == {"doc-a", "doc-b"}
+
+
+def test_document_quota_leaves_the_main_report_most_of_the_context() -> None:
+    chunks = [make_chunk(f"a{i}", f"cibitung utilisation {i}", doc_id="doc-a") for i in range(8)]
+    chunks += [
+        make_chunk(f"{d}{i}", f"cibitung notes {i}", doc_id=d) for d in ("b", "c") for i in range(2)
+    ]
+    hits = _retriever(chunks).search("cibitung utilisation", mode=RetrievalMode.BM25, top_k=6)
+    documents = [hit.chunk.doc_id for hit in hits]
+    assert documents.count("doc-a") >= 4  # the report the question is about keeps the majority
+    assert len(set(documents)) == 3
 
 
 def test_expand_context_pins_errata_and_completes_tables() -> None:

@@ -47,7 +47,7 @@ flowchart LR
 |---|---|---|
 | Ingestion | `ingestion/` | Routes each page region to the right extractor. Removes running headers and footers, carries the section breadcrumb across pages, links a table continued on the next page to its caption, isolates failures per page, and records a provenance (`method`) on every element |
 | Chunking | `chunking.py` | Merges paragraphs within a page and section up to ~350 tokens. Tables, figures and scans stay atomic; oversized tables split by rows with the header repeated |
-| Retrieval | `retrieval/` | BM25 (number- and code-aware tokenizer) plus dense (local ONNX `bge-small-en-v1.5`), fused with reciprocal rank fusion. When several documents are in scope, each keeps its best two passages. Deterministic context additions follow |
+| Retrieval | `retrieval/` | BM25 (number- and code-aware tokenizer) plus dense (local ONNX `bge-small-en-v1.5`), fused with reciprocal rank fusion. A second report that is clearly relevant but crowded out of the top-k gets its best passage in. Deterministic context additions follow |
 | Generation | `generation/` | One Claude call with a strict contract (answered / partial / not_found; `[S#]` markers; verbatim quotes; conflicts; calculations), then deterministic verification |
 | Interfaces | `cli.py`, `api.py`, `web/` | CLI, FastAPI (`POST /api/ask`, upload, page images) and a one-file web UI that opens the cited page with the evidence highlighted |
 | Evaluation | `evaluation/`, `eval/` | Scores ingestion coverage, retrieval and answers separately, attributes each failure to a stage, and compares RAG with a full-document baseline |
@@ -71,8 +71,8 @@ flowchart LR
    - Tables split at the target size because the local embedding models stop reading at 512 tokens.
 3. **Hybrid retrieval without a reranker, top-6.** Measured on the 18 evidence-bearing questions (OCR index):
    - On the report's own wording, BM25 is strong.
-   - On paraphrased questions, hybrid keeps the most evidence in context (0.94) versus BM25 (0.86) and dense (0.88).
-   - The cross-encoder added ~1.5–3 s per query on CPU and *lowered* paraphrase recall (0.88), so it is off by default
+   - On paraphrased questions, hybrid keeps the most evidence in context (0.89) versus BM25 (0.82) and dense (0.83).
+   - The cross-encoder added ~1.7 s per query on CPU and *lowered* paraphrase recall (0.83), so it is off by default
      (`--mode hybrid_rerank` to try it).
    - k=6 covers the multi-evidence questions (up to four groups) with room to spare.
 4. **Deterministic context additions, for failure modes ranking gets wrong.**
@@ -85,11 +85,15 @@ flowchart LR
 5. **Structured output plus our own verification, instead of the API's native citations.** Native citations cannot be
    combined with structured output on this API. We need the status, conflicts and calculation fields, and we verify
    quotes ourselves:
-   - each quote must occur in the source it cites, with every digit unchanged;
-   - every number in the answer must appear in a cited page, or be the result of a calculation that we re-compute from
-     cited operands (AST evaluator, no `eval`).
+   - each quote must occur in the source it cites, ignoring only case, spacing and punctuation, so a swapped figure or
+     a dropped "not" fails;
+   - every number in the answer must appear in the cited sources' own words (not a page number, not the question), or
+     be the result of a calculation we re-compute from cited operands (AST evaluator, no `eval`); a count must list
+     what it counts, as `count(a, b, c) = 3`;
+   - a number the vision model read from an image but OCR could not confirm is flagged.
 
-   Anything unverified is shown as "check citations", never silently dropped.
+   An answer is "grounded" only if all of this holds for every citation. Anything else is shown as "check citations",
+   never silently dropped.
 6. **Honest behaviour is part of the contract.**
    - Three statuses: answered, partial (says what is missing), and not_found (says what the report *does* cover).
    - False premises are called out, conflicts get a dedicated field, and values read by OCR are hedged.
@@ -124,7 +128,7 @@ Measured so far (no model calls, from [`eval/results/report.md`](eval/results/re
 | | Text layer only | + local OCR |
 |---|---|---|
 | Questions whose evidence was extracted | 11/18 | **18/18** |
-| Evidence in the model's context, hybrid retrieval (report wording / paraphrased) | 0.58 / 0.62 | **0.97 / 0.94** |
+| Evidence in the model's context, hybrid retrieval (report wording / paraphrased) | 0.58 / 0.56 | **0.97 / 0.89** |
 
 **Answer-level results (correctness, refusals, judge, cost and latency per question) need an API key and have not been
 run in this environment yet.** `uv run docintel eval` produces them, and the vision profile, into the same report.
@@ -136,7 +140,8 @@ The methodology, the change log of the build–measure–improve loop, and the f
 - **Wrong row or column from the right table passes the verifier.** The number does occur in the cited table. The
   cited row is shown to the reader as the safeguard, and a test documents this.
 - **Layout assumptions.**
-  - Pages are read top to bottom, so two-column layouts can interleave.
+  - Two-column pages are detected with a simple rule (left column, then right); three columns or sidebars can still
+    interleave. Rotated pages are normalised, and background photos under text are ignored.
   - Tables without ruling lines come out as plain text rather than tables.
   - The table-continuation rule needs the header row to repeat on the next page.
 - **English only.** The retrieval models are English-only; Thai or Bahasa reports need multilingual embeddings.
@@ -187,7 +192,7 @@ src/docintel/
   evaluation/  dataset.py · metrics.py · judge.py · runner.py · report.py
   config.py · models.py · llm.py · service.py · store.py · chunking.py · cli.py · api.py · web/index.html
 eval/questions.yaml · eval/results/        docs/EVALUATION.md · CUSTOMER_SUMMARY.md
-tests/                                     55 tests: unit, verifier mutations, LLM adapter (mocked HTTP), real-PDF integration, API
+tests/                                     71 tests: unit, verifier mutations, LLM adapter (mocked HTTP), real-PDF integration, robustness, API, evaluation harness
 ```
 
 Quality gates: `uv run pytest`, `uv run ruff check`, `uv run mypy` (strict).

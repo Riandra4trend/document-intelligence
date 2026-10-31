@@ -26,12 +26,13 @@ _ERRATA_HEADING = re.compile(
 )
 _MAX_ERRATA_HEADING_WORDS = 4  # "Errata", "Appendix C: Errata" - not "Glossary and errata"
 _CONTINUED = " (continued)"
+_ERRATA_FROM_TOP = 3  # pin errata of the reports behind the best hits, not of every report
 
 
 def expand_context(
     hits: Sequence[ScoredChunk], corpus: Sequence[Chunk], *, max_extra_tokens: int = 1_500
 ) -> list[ScoredChunk]:
-    documents = {hit.chunk.doc_id for hit in hits}
+    documents = {hit.chunk.doc_id for hit in hits[:_ERRATA_FROM_TOP]}  # the reports in question
     retrieved = [hit.chunk for hit in hits]
     additions: Iterable[Chunk] = (
         *(chunk for chunk in corpus if chunk.doc_id in documents and is_errata(chunk)),
