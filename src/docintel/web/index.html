@@ -134,8 +134,8 @@ function renderAnswer(answer) {
   const labels = { answered: "Answered", partial: "Partially answered", not_found: "Not in the documents" };
   const badges = el("div", "badges");
   badges.append(el("span", `badge ${answer.status}`, labels[answer.status]));
-  badges.append(el("span", `badge ${answer.grounded ? "grounded" : "ungrounded"}`,
-                   answer.grounded ? "Citations verified" : "Check citations"));
+  if (!answer.grounded) badges.append(el("span", "badge ungrounded", "Check citations"));
+  else if (answer.citations.length) badges.append(el("span", "badge grounded", "Citations verified"));
   card.append(badges);
 
   const citations = new Map(answer.citations.map((c) => [c.source_id, c]));

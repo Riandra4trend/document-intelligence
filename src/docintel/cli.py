@@ -217,10 +217,12 @@ def delete(doc_id: Annotated[str, typer.Argument(help="doc_id from `docintel doc
 
 def _print_answer(answer: Answer) -> None:
     label, color = _STATUS_STYLE[answer.status]
-    verified = "[green]citations verified[/]" if answer.grounded else "[red]check citations[/]"
-    console.print(
-        Panel(escape(answer.text), title=f"[{color}]{label}[/] · {verified}", expand=False)
-    )
+    title = f"[{color}]{label}[/]"
+    if not answer.grounded:
+        title += " · [red]check citations[/]"
+    elif answer.citations:  # a refusal citing nothing has nothing to verify: no badge
+        title += " · [green]citations verified[/]"
+    console.print(Panel(escape(answer.text), title=title, expand=False))
     if answer.calculation:
         console.print(f"[dim]Calculation:[/] {escape(answer.calculation)}")
     for conflict in answer.conflicts:
