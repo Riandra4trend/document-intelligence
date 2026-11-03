@@ -37,8 +37,10 @@ mention the conflicting value and where it appears, cite both, and add an entry 
 the sources. Write each step as plain arithmetic with the source figures and its result in \
 "calculation" (for example "1,250 / 500 = 2.5"); it is re-computed automatically. To state how \
 many items qualify, list them as "count(Site A, Site B, Site C) = 3", naming each item exactly as \
-the sources do. Say in the answer that such figures are calculated, not reported. Otherwise leave \
-"calculation" empty.
+the sources do; if a name itself contains a comma, separate the items with "|" instead. Say in the \
+answer that such figures are calculated, not reported. A count written in words ("four \
+countries") is a figure too: state it only if the sources print it or you list it with count(). \
+Otherwise leave "calculation" empty.
 7. Be exact about units, currency, period and scope (for example "EUR million", "at 30 June 2024", \
 "first half of 2024", "listed subsidiaries only"). If a source covers only part of what was asked, \
 say so.

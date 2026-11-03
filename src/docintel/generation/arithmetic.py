@@ -1,7 +1,8 @@
 """Re-computing the model's arithmetic instead of trusting it.
 
 The model writes each computed value as one step, e.g. ``"1,250 / 500 = 2.5"``, or a count as
-``"count(Site A, Site B, Site C) = 3"``. A step is accepted only if:
+``"count(Site A, Site B, Site C) = 3"``. In a chain such as ``"2,310 / 1,347 = 1.715 = 1.71"`` every
+link that ends in a printed value is a step of its own. A step is accepted only if:
 
 * every operand appears in the cited evidence (or is the result of an earlier accepted step), and
   every counted item occurs in the cited evidence, without repeats;
@@ -60,26 +61,40 @@ def check_calculation(
     results: list[str] = []
     values: list[float] = []
     for statement in statements:
-        expression, _, stated = statement.rpartition("=")
-        expression = expression.split("=")[-1]  # "a = b = c": check the last step
-        stated = stated.translate(_SYMBOLS)
-        count = _COUNT.match(expression)
-        if count:
-            value, problem = _check_count(count.group("items"), stated, folded_evidence)
-        else:
-            value, problem = _check_step(expression, stated, known)
-        if problem or value is None:
-            problems.append(f"'{statement.strip()}': {problem}")
-            continue
-        result = canonical_number(_stated_number(stated) or "")
-        results.append(result)
-        values.append(value)
-        known.add(result.lstrip("-"))  # later steps may build on an accepted result
+        parts = statement.split("=")
+        # Every link that ends in a printed value is re-checked, not just the last one, so a wrong
+        # first step cannot hide behind a right second one. A label on the far left is skipped.
+        links = [
+            (parts[j - 1], parts[j])
+            for j in range(1, len(parts))
+            if j == len(parts) - 1 or _is_printed_value(parts[j])
+        ]
+        carried: float | None = None  # exact value of the previous link: 1.7149, not its "1.715"
+        for expression, stated_part in links:
+            stated = stated_part.translate(_SYMBOLS)
+            count = _COUNT.match(expression)
+            if count:
+                value, problem = _check_count(count.group("items"), stated, folded_evidence)
+            elif carried is not None and _is_printed_value(expression):
+                value, problem = _check_rounding(carried, stated)
+            else:
+                value, problem = _check_step(expression, stated, known)
+            if problem or value is None:
+                problems.append(f"'{statement.strip()}': {problem}")
+                break
+            result = canonical_number(_stated_number(stated) or "")
+            results.append(result)
+            values.append(value)
+            known.add(result.lstrip("-"))  # later steps may build on an accepted result
+            carried = value
     return CalculationCheck(ok=not problems, problems=problems, results=results, values=values)
 
 
 def _check_count(items_text: str, stated: str, folded_evidence: str) -> tuple[float | None, str]:
-    items = [item.strip() for item in items_text.split(",") if item.strip()]
+    # Items are comma-separated unless a name has its own comma ("Cikarang, Bekasi"); then they are
+    # separated with "|" (";" already separates calculation steps).
+    separator = "|" if "|" in items_text else ","
+    items = [item.strip() for item in items_text.split(separator) if item.strip()]
     folded = [fold_for_matching(item) for item in items]
     if len(set(folded)) != len(folded):
         return None, "lists an item more than once"
@@ -112,17 +127,36 @@ def _check_step(expression: str, stated: str, known: Collection[str]) -> tuple[f
     after = stated[stated.index(stated_token) + len(stated_token) :]
     if after.lstrip().startswith("%") and "100" not in extract_numbers(text):
         readings = [value * 100 for value in readings]
-    decimals = len(stated_token.partition(".")[2])
-    tolerance = 0.5 * 10**-decimals + 1e-9  # what rounding to the printed precision explains
     for value in readings:
-        if abs(value - stated_value) <= tolerance:
+        if abs(value - stated_value) <= _tolerance(stated_token):
             return value, ""
     return None, f"recomputes to {readings[0]:,.4g}, not {stated_token}"
+
+
+def _check_rounding(exact: float, stated: str) -> tuple[float | None, str]:
+    """A later link of a chain must round from the exact value, so "1.7149 = 1.715 = 1.72" fails."""
+    stated_token = _stated_number(stated)
+    if stated_token is None:
+        return None, "could not be parsed"
+    if abs(exact - float(stated_token.replace(",", ""))) <= _tolerance(stated_token):
+        return exact, ""
+    return None, f"{exact:,.4g} does not round to {stated_token}"
+
+
+def _tolerance(stated_token: str) -> float:
+    """What rounding to the printed precision explains: 0.005 for "1.71", 0.5 for "2,610"."""
+    return 0.5 * 10.0 ** -len(stated_token.partition(".")[2]) + 1e-9
 
 
 def _stated_number(stated: str) -> str | None:
     match = _SIGNED_NUMBER.search(stated)
     return match.group() if match else None
+
+
+def _is_printed_value(part: str) -> bool:
+    """One number and no operators: "1.715", "27.4%", "1.71x", "THB 2,610 million"."""
+    text = _TIMES_LETTER.sub("*", part.translate(_SYMBOLS))
+    return len(_SIGNED_NUMBER.findall(text)) == 1 and not re.search(r"[+*/()]", text)
 
 
 def _evaluate(expression: str) -> float | None:

@@ -185,6 +185,8 @@ def test_arithmetic_accepts_correct_steps_in_their_natural_forms() -> None:
     assert _ok("Q4 2,305 - Q3 2,105 = 200")  # labels around operands are ignored
     assert _ok("8,420 - 7,655 = 765; 765 / 7,655 = 0.0999")  # later steps build on earlier ones
     assert _ok("count(TH-LCB, ID-CKR) = 2")
+    assert _ok("Net debt / EBITDA = 2,310 / 1,347 = 1.71")  # a label on the left is skipped
+    assert _ok("2,310 / 1,347 = 1.715 = 1.71")  # each link of a chain is a step
 
 
 def test_arithmetic_rejects_wrong_or_unsourced_steps() -> None:
@@ -195,3 +197,11 @@ def test_arithmetic_rejects_wrong_or_unsourced_steps() -> None:
     assert not _ok("1 + 1 + 1 = 3")  # counting must name the items
     assert not _ok("count(TH-LCB, TH-LCB) = 2")  # an item listed twice
     assert not _ok("roughly two")
+    assert not _ok("8,420 - 7,655 = 2,305 = 2,305")  # a wrong first link in a chain
+    assert not _ok("2,310 / 1,347 = 1.715 = 1.72")  # 1.7149 rounds to 1.71, not via 1.715 to 1.72
+
+
+def test_counted_names_with_commas_are_separated_by_pipes() -> None:
+    evidence = "| ID-CKR | Cikarang, Bekasi | 94% |\n| ID-CBT | Cibitung, Bekasi | 96% |"
+    check = check_calculation("count(Cikarang, Bekasi | Cibitung, Bekasi) = 2", EVIDENCE, evidence)
+    assert check.ok
