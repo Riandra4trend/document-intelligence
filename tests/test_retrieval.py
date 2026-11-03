@@ -11,6 +11,7 @@ from docintel.retrieval import (
     reciprocal_rank_fusion,
 )
 from docintel.retrieval.bm25 import BM25Index, tokenize
+from docintel.retrieval.context import is_errata
 from tests.fakes import HashingEmbedder, ReverseReranker, make_chunk
 
 
@@ -121,6 +122,21 @@ def test_expand_context_pins_errata_and_completes_tables() -> None:
     assert expanded[:2] == ["p1", "t2b"]
     assert {"e1", "t2a", "t1"} <= set(expanded)  # errata, table sibling, table beside the prose
     assert "g1" not in expanded  # a glossary whose title merely mentions errata is not pinned
+
+
+@pytest.mark.parametrize(
+    ("section", "pinned"),
+    [
+        ("Appendix A: Glossary and errata > Errata", True),
+        ("Appendix C: Errata and restatements", True),
+        ("4. Corrections", True),
+        ("Glossary and errata", False),
+        ("Appendix A: Glossary and errata", False),
+        ("Corrective actions after the June incident", False),
+    ],
+)
+def test_errata_are_recognised_by_their_own_heading(section: str, pinned: bool) -> None:
+    assert is_errata(make_chunk("c", "text", section=section)) is pinned
 
 
 def test_expand_context_respects_the_token_budget() -> None:

@@ -21,10 +21,16 @@ from docintel.models import Chunk, ContentKind
 from docintel.retrieval.retriever import ScoredChunk
 from docintel.text_utils import approx_tokens
 
-_ERRATA_HEADING = re.compile(
-    r"\b(errata|erratum|corrigend(um|a)|corrections?|restatements?)\b", re.IGNORECASE
+# A section counts as errata when its own heading leads with an errata word, after any numbering
+# such as "Appendix C:" or "4.2": "Errata", "Appendix C: Errata and restatements", "4. Corrections".
+# "Glossary and errata" is mostly glossary, so that one is left to ranking.
+_HEADING_NUMBERING = re.compile(
+    r"^(?:(?:appendix|annex|schedule|section|part|note)\s+[\w.]+|\d+(?:\.\d+)*)\s*[:.\-]?\s*",
+    re.IGNORECASE,
 )
-_MAX_ERRATA_HEADING_WORDS = 4  # "Errata", "Appendix C: Errata" - not "Glossary and errata"
+_ERRATA_HEADING = re.compile(
+    r"(errata|erratum|corrigend(um|a)|corrections?|restatements?)\b", re.IGNORECASE
+)
 _CONTINUED = " (continued)"
 _ERRATA_FROM_TOP = 3  # pin errata of the reports behind the best hits, not of every report
 
@@ -52,10 +58,8 @@ def expand_context(
 
 
 def is_errata(chunk: Chunk) -> bool:
-    heading = (chunk.section or "").split(" > ")[-1]
-    return len(heading.split()) <= _MAX_ERRATA_HEADING_WORDS and bool(
-        _ERRATA_HEADING.search(heading)
-    )
+    heading = (chunk.section or "").split(" > ")[-1].strip()
+    return bool(_ERRATA_HEADING.match(_HEADING_NUMBERING.sub("", heading)))
 
 
 def table_group(chunk: Chunk) -> str | None:
