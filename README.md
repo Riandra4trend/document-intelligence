@@ -1,28 +1,55 @@
-# docintel: grounded Q&A over annual reports
+# docintel
 
-Ask a question about a company report. The answer is short, every figure carries a page citation, every
-quote is checked against the document, and a question the report cannot answer gets an honest
-"not in the documents" instead of a guess.
+A question-answering assistant for an investor-relations team, working from their annual report
+PDF. You ask a question and get a short answer in which every figure has a page citation and a
+verbatim quote. Before the answer is shown, ordinary code (not the model) checks that each quote
+really is on the cited page, that each number appears there or is recomputed from numbers that do,
+and that any arithmetic adds up. If the report doesn't cover the question, the answer says so.
 
-This is the devx AI Labs take-home **A1 Document Intelligence**, built on the Kirana Logistics Group Annual Report 2025.
+Built for the devx AI Labs take-home A1 (Document Intelligence) on the Kirana Logistics Group Annual
+Report 2025.
 
-## Run it (5 commands)
+## Results
+
+`uv run docintel eval --runs 3` on the 20 questions in [`eval/questions.yaml`](eval/questions.yaml).
+The raw output is in [`eval/results/report.md`](eval/results/report.md); the method and the failure
+analysis are in [`docs/EVALUATION.md`](docs/EVALUATION.md).
+
+| What was measured | Result |
+|---|---|
+| Questions whose evidence survives extraction: text layer only / + OCR / + vision | 11/18 · 18/18 · 18/18 |
+| Share of the evidence that reaches the model, report wording / paraphrased | 0.97 · 0.89 |
+| Answerable questions answered correctly (deterministic check) | 15/15 in all 3 runs |
+| Should-not-answer questions refused or answered partially, nothing invented | 5/5 in all 3 runs |
+| Answers in which every quote and number verified | 60/60 |
+| LLM judge agrees with the deterministic check | 59/60 |
+| Latency per question, p50 / p95 | 3.9 s / 7.5 s |
+| Cost per question | $0.018 |
+| Ingesting the report (8 visual regions go to the vision model) | 40 to 80 s, about $0.15, cached on disk |
+
+Read the answer rows with care. Twenty questions that I wrote myself make a small and friendly test:
+good for catching regressions and for showing which stage loses information, not a measure of
+accuracy on real analyst traffic. One prompt fix (q18, see the evaluation notes) also came from the
+first run on this same set.
+
+## Run it
 
 ```bash
 uv sync                                                               # Python 3.12 environment
 cp .env.example .env                                                  # then set ANTHROPIC_API_KEY
-uv run docintel ingest data/Kirana_Logistics_Annual_Report_2025.pdf  # ~1 min, prints a per-page report
+uv run docintel ingest data/Kirana_Logistics_Annual_Report_2025.pdf  # prints what each page produced
 uv run docintel ask "How many electric trucks did Kirana add in 2025?"
 uv run docintel serve                                                 # web UI at http://127.0.0.1:8000
 ```
 
-- **New PDF in the demo.** Run `uv run docintel ingest <file.pdf>`; no code changes are needed. Questions then search every ingested
-  document, and `--doc <doc_id>` narrows them to one.
-- **Evaluation.** Run `uv run docintel eval`, which writes [`eval/results/report.md`](eval/results/report.md).
-- **No API key?** Ingestion falls back to local OCR. `ask --no-llm` shows the passages that would be sent
-  to the model, and `eval --retrieval-only` still measures ingestion and retrieval.
-- **Other commands.** `docintel chat` handles follow-up questions, `docintel docs` lists documents, and `docintel ask --json` prints
-  the full answer object. On Windows PowerShell, use `copy` instead of `cp`.
+- A new PDF needs no code changes: `uv run docintel ingest other.pdf`. Questions then search every
+  ingested document, and `--doc <doc_id>` narrows them to one.
+- `uv run docintel eval` rewrites `eval/results/`. `--runs 3` repeats the answers; `--retrieval-only`
+  makes no API calls at all.
+- Without an API key, ingestion falls back to local OCR and `ask --no-llm` shows the passages that
+  would be sent to the model.
+- `docintel chat` handles follow-up questions, `docintel docs` lists what is ingested, and
+  `ask --json` prints the whole answer object.
 
 ## How it works
 
@@ -31,7 +58,7 @@ flowchart LR
   PDF --> L["Page layout (PyMuPDF)"]
   L -->|text layer| P["Paragraphs + headings"]
   L -->|vector tables| T["Tables: grid from PyMuPDF, cells from the word layer"]
-  L -->|raster images, vector charts, scanned pages| V["Vision model, numbers cross-checked by local OCR"]
+  L -->|images, vector charts, scanned pages| V["Vision model, numbers cross-checked by local OCR"]
   P --> E["Elements: page, bbox, section, method"]
   T --> E
   V --> E
@@ -43,144 +70,165 @@ flowchart LR
   Y --> A["Answer + verified citations + audit log"]
 ```
 
-| Stage | Where | What it does |
-|---|---|---|
-| Ingestion | `ingestion/` | Routes each page region to the right extractor. Removes running headers and footers, carries the section breadcrumb across pages, links a table continued on the next page to its caption, isolates failures per page, and records a provenance (`method`) on every element |
-| Chunking | `chunking.py` | Merges paragraphs within a page and section up to ~350 tokens. Tables, figures and scans stay atomic; oversized tables split by rows with the header repeated |
-| Retrieval | `retrieval/` | BM25 (number- and code-aware tokenizer) plus dense (local ONNX `bge-small-en-v1.5`), fused with reciprocal rank fusion. A second report that is clearly relevant but crowded out of the top-k gets its best passage in. Deterministic context additions follow |
-| Generation | `generation/` | One Claude call with a strict contract (answered / partial / not_found; `[S#]` markers; verbatim quotes; conflicts; calculations), then deterministic verification |
-| Interfaces | `cli.py`, `api.py`, `web/` | CLI, FastAPI (`POST /api/ask`, upload, page images) and a one-file web UI that opens the cited page with the evidence highlighted |
-| Evaluation | `evaluation/`, `eval/` | Scores ingestion coverage, retrieval and answers separately, attributes each failure to a stage, and compares RAG with a full-document baseline |
+### Ingestion
 
-## Key decisions and trade-offs
+Each page is split into regions, and each region goes to the extractor that suits it. I checked each
+choice on the real report rather than assuming it.
 
-1. **Per-content-type extraction, measured, not assumed.**
-   - The text layer handles prose.
-   - Tables take their grid from PyMuPDF but read cell text from the word layer, because `find_tables().extract()`
-     garbles this report ("Grossprofit", `"6910\n,"` for 6,910).
-   - Charts, the infographic, the network diagram and the scanned tariff page go to a vision model. OCR reads the printed
-     numbers there but loses *which* bar or edge they belong to: on p5 it puts "2,305" next to the "2500" axis tick, not
-     next to Q4. Local OCR stays on as the offline fallback and as a cross-check, and any number the vision model
-     reports that OCR did not see is flagged.
-   - Vector charts (none in this report) are detected from clusters of drawing paths. A synthetic-chart test covers them.
-2. **Chunks follow the document's structure, not a fixed window.**
-   - Size is ~350 tokens: one section's paragraphs. Every chunk is prefixed with "document > section > label (page)",
-     so the Table 2 continuation on p8, which has no caption, stays findable.
-   - There is no overlap, because no boundary cuts a sentence or a table row.
-   - A chunk never crosses a page, so each citation is one page.
-   - Tables split at the target size because the local embedding models stop reading at 512 tokens.
-3. **Hybrid retrieval without a reranker, top-6.** Measured on the 18 evidence-bearing questions (OCR index):
-   - On the report's own wording, BM25 is strong.
-   - On paraphrased questions, hybrid keeps the most evidence in context (0.89) versus BM25 (0.82) and dense (0.83).
-   - The cross-encoder added ~1.7 s per query on CPU and *lowered* paraphrase recall (0.83), so it is off by default
-     (`--mode hybrid_rerank` to try it).
-   - k=6 covers the multi-evidence questions (up to four groups) with room to spare.
-4. **Deterministic context additions, for failure modes ranking gets wrong.**
-   - Errata are always included, so the CEO letter's "96 electric trucks" is never quoted without the correction to 82.
-   - The other segments of a retrieved table come along.
-   - A table on the same page and section as a retrieved paragraph comes along. This fixed
-     "How many EVs …?", where only the prose about the electric fleet ranked and Table 3 held the number.
-   - Each table segment carries the sentence that introduces it ("Table 2 lists the 23 major facilities …; smaller
-     satellite sites are not listed"), so scope caveats travel with the numbers.
-5. **Structured output plus our own verification, instead of the API's native citations.** Native citations cannot be
-   combined with structured output on this API. We need the status, conflicts and calculation fields, and we verify
-   quotes ourselves:
-   - each quote must occur in the source it cites, ignoring only case, spacing and punctuation, so a swapped figure or
-     a dropped "not" fails;
-   - every number in the answer must appear in the cited sources' own words (not a page number, not the question), or
-     be the result of a calculation we re-compute from cited operands (AST evaluator, no `eval`); a count must list
-     what it counts, as `count(a, b, c) = 3`;
-   - a number the vision model read from an image but OCR could not confirm is flagged.
+- Prose comes from the text layer. Running headers and footers are removed, and the section heading
+  is carried across page breaks.
+- Tables take their grid from PyMuPDF's `find_tables()`, but the cell text is read again from the
+  word layer, because `extract()` garbles this report (`Grossprofit`, `"6910\n,"` for 6,910). A table
+  that continues on the next page is linked to its caption through its repeated header row.
+- Charts, the "at a glance" panel, the network diagram and the scanned tariff page go to a vision
+  model with a fixed output schema: a summary, the data as a markdown table, and one sentence per
+  printed value. The prompt forbids estimating anything that isn't printed.
+- RapidOCR runs locally next to it. OCR reads the printed numbers but loses which bar or edge they
+  belong to (on p5 it puts 2,305 next to the 2,500 axis tick, not next to Q4), so it isn't the main
+  reader. It is the offline fallback and a cross-check: a number the vision model reports that OCR
+  can't find on the image is flagged, and an answer that uses it is marked for checking.
 
-   An answer is "grounded" only if all of this holds for every citation. Anything else is shown as "check citations",
-   never silently dropped.
-6. **Honest behaviour is part of the contract.**
-   - Three statuses: answered, partial (says what is missing), and not_found (says what the report *does* cover).
-   - False premises are called out, conflicts get a dedicated field, and values read by OCR are hedged.
-7. **Model: Claude Opus 5.5 at medium effort** for answers and vision, configurable in `.env`.
-   - Server-side refusal fallbacks and prompt caching are on.
-   - Temperature is not sent; API version 2026-10-21 rejects it.
-   - Every answer is appended to `.docintel/audit.jsonl`: question, context, citations and whether they verified, model,
-     cost and latency.
-8. **No vector database and no RAG framework.** The report is about 35 chunks. Exact numpy search takes milliseconds,
-   the indexes are JSONL plus `.npy` files you can open, and every chunking and prompting choice is explicit code
-   rather than framework defaults. The swap point for a real corpus is `Retriever`.
-9. **Why retrieval at all for 13 pages?** The whole report fits in one prompt, so `eval` also runs a *full-document*
-   arm through the same prompt and verifier. It shows what retrieval loses or saves here. Retrieval earns its keep on
-   the customer's real corpus: years of reports, presentations and transcripts.
+Pages and figures are failure boundaries. A page whose layout analysis throws is sent whole to the
+vision model, a figure whose transcription fails falls back to OCR, and if OCR fails as well the
+figure is skipped with a warning while the rest of the document still goes in.
 
-## Evaluation
+### Chunking
 
-The set is [`eval/questions.yaml`](eval/questions.yaml): 20 hand-written questions, each checked against its page by
-two independent reviewers before the first run.
-- **Content types:** prose, tables (including a table that continues across pages), three charts, the infographic,
-  the diagram, and the scanned page.
-- **Hard cases:** a direct and an indirect conflict, a leverage calculation, two partial-answer traps, and a multi-hop
-  rule.
-- **Should-not-answer questions (four kinds):** an out-of-range year, a false premise ("Why did Kirana exit Malaysia?"),
-  content the report excludes (the Schedule C discounts), and the wrong granularity (on-time delivery by country).
+Chunks follow the document's structure: the paragraphs of one section on one page, up to about 350
+tokens. There is no overlap because no boundary cuts a sentence or a table row, and a chunk never
+crosses a page, so every citation points at a single page. Tables, figures and scans stay whole. A
+large table is split by rows with its header repeated, because the local embedding model stops
+reading at 512 tokens.
 
-Retrieval is scored on evidence passages, not pages: the right page with the wrong paragraph earns nothing. Every
-failure is attributed to extraction, retrieval or generation.
+Every chunk starts with `document > section > label (page)`. That prefix is what keeps the
+continuation of Table 2 on p8 findable, since it has no caption of its own. Each table segment also
+carries the sentence that scopes it ("Table 2 lists the 23 major facilities ...; smaller satellite
+sites are not listed"), so a question about all warehouses can't be answered from the table alone.
 
-Measured so far (no model calls, from [`eval/results/report.md`](eval/results/report.md)):
+### Retrieval
 
-| | Text layer only | + local OCR |
-|---|---|---|
-| Questions whose evidence was extracted | 11/18 | **18/18** |
-| Evidence in the model's context, hybrid retrieval (report wording / paraphrased) | 0.58 / 0.56 | **0.97 / 0.89** |
+BM25 and dense retrieval, fused with reciprocal rank fusion (k = 60), top 6.
 
-**Answer-level results (correctness, refusals, judge, cost and latency per question) need an API key and have not been
-run in this environment yet.** `uv run docintel eval` produces them, and the vision profile, into the same report.
-The methodology, the change log of the build–measure–improve loop, and the failure analysis are in
-[`docs/EVALUATION.md`](docs/EVALUATION.md).
+- BM25 is a 125-line implementation of my own, mostly for the tokenizer: `8,420` and `8420` are one
+  token, `TH-LKB` is indexed whole and by part, and plurals are folded.
+- Dense retrieval uses `BAAI/bge-small-en-v1.5` through ONNX (fastembed), on CPU. With 33 chunks per
+  report an exact numpy search takes about 10 ms, so there is no vector database. `Retriever` is
+  where one would go.
+- After ranking, three deterministic additions cover what ranking gets wrong, inside a 1,500-token
+  budget: the errata section of each report behind the top hits (the CEO letter's "96 electric
+  trucks" is never quoted without the correction to 82), the other segments of a retrieved table,
+  and the table that sits beside a retrieved paragraph. That last rule fixed "How many EVs ...?",
+  where only the prose about the fleet ranked and Table 3 held the number.
+
+Measured on the vision index:
+
+| Mode | Context recall, report wording | Context recall, paraphrased | MRR, paraphrased | Latency |
+|---|---|---|---|---|
+| BM25 | 1.00 | 0.82 | 0.65 | <1 ms |
+| Dense | 0.97 | 0.89 | 0.78 | 10 ms |
+| Hybrid (default) | 0.97 | 0.89 | 0.82 | 10 ms |
+| Hybrid + cross-encoder | 0.97 | 0.83 | 0.76 | ~2 s |
+
+BM25 is excellent when the question uses the report's words and weak when it doesn't. Hybrid keeps
+dense retrieval's paraphrase recall and ranks the evidence higher. I tried three cross-encoder
+rerankers: on CPU they cost about two seconds a query and lowered paraphrase recall, so the reranker
+is off by default (`--mode hybrid_rerank` to try it).
+
+### Answering and verification
+
+One Claude call per question (`claude-opus-5-5`, medium effort) with structured output: a status
+(`answered`, `partial` or `not_found`), the answer with `[S#]` markers, a verbatim quote for each
+citation, a list of conflicts, and the calculation if there is one. I don't use the API's native
+citations, because they can't be combined with structured output and the status, conflict and
+calculation fields matter more here.
+
+The verifier then checks the answer without any model:
+
+- Each quote must occur in the source it cites. Only case, spacing and punctuation are ignored, so a
+  swapped figure or a dropped "not" fails.
+- Each number in the answer must occur in the cited text, or be a result the verifier recomputed
+  from cited operands. The arithmetic is an AST walk that allows + - × ÷ and nothing else (no
+  `eval`). Every link of a chain such as `2,310 / 1,347 = 1.715 = 1.71` is checked, and a count must
+  list what it counts: `count(TH-LCB, ID-CKR, ID-CBT) = 3`.
+- A number the vision model read but OCR could not confirm is flagged.
+
+An answer is "grounded" only if all of this holds. Otherwise the CLI and the UI show it with a "check
+citations" badge instead of hiding it. In the final eval run this caught two real mis-citations: in
+the full-document arm the model twice cited the financial review on p4 for "revenue rose 10.0%", a
+figure printed only in the CEO letter and the summary panel.
+
+### Interfaces
+
+A Typer CLI (`ingest`, `ask`, `chat`, `docs`, `delete`, `eval`, `serve`), a FastAPI app
+(`POST /api/ask`, document upload, page images) and a one-file web UI that opens the cited page with
+the passage highlighted. Every answer is appended to `.docintel/audit.jsonl` with the question, the
+context that was sent, the citations and whether they verified, the model, cost and latency.
+
+## Design decisions
+
+Measure each extraction choice. The text layer alone holds the evidence for 11 of 18 questions.
+Local OCR gets all 18 but attaches numbers to the wrong labels, which is fine for a cross-check and
+bad for answers. So the vision model is the main reader for images, and its output is checked
+against OCR.
+
+Retrieval, even though this report would fit in one prompt. The eval runs a full-document arm
+through the same prompt and verifier. On this 13-page report it is just as accurate and, thanks to
+prompt caching, cheaper per question ($0.011 against $0.018). I kept retrieval as the default
+because the IR team's real corpus (several years of reports, results decks and call transcripts)
+won't fit in one prompt, and because the demo adds a second document. For a single short report,
+`--mode full` is a perfectly good setting.
+
+No RAG framework and no vector database. At this size neither buys anything, and having every
+chunking and prompting choice in explicit code made it easier to measure and change. The indexes are
+JSONL plus `.npy` files you can open.
+
+Deterministic checks first, a model judge second. The LLM judge is a useful second opinion (it
+marked q14 down for leaving out the starting fleet), but it is the same model that wrote the
+answers. The headline number is the deterministic check, and each wrong answer is attributed to the
+first stage that lost what it needed.
+
+Nothing in `src/` knows about Kirana. The only Kirana-specific things are the sample questions in
+the web UI and the default PDF of `eval`. Tests build synthetic PDFs for layouts this report doesn't
+have: rotated scans, a photo behind text, KPI tiles, watermarks, two-column pages and a vector
+chart. As a sanity check I also ingested an unrelated PDF (the assignment brief) without touching
+the code.
 
 ## Known limitations
 
-- **Wrong row or column from the right table passes the verifier.** The number does occur in the cited table. The
-  cited row is shown to the reader as the safeguard, and a test documents this.
-- **Layout assumptions.**
-  - Two-column pages are detected with a simple rule (left column, then right); three columns or sidebars can still
-    interleave. Rotated pages are normalised, and background photos under text are ignored.
-  - Tables without ruling lines come out as plain text rather than tables.
-  - The table-continuation rule needs the header row to repeat on the next page.
-- **English only.** The retrieval models are English-only; Thai or Bahasa reports need multilingual embeddings.
-- **Without a vision model, scans are weaker.** OCR merges words on the scanned page ("ScheduleC", "notincluded"),
-  which weakens keyword search and puts chart values next to the wrong labels; answers from OCR-read figures are hedged.
-- **Unlabelled chart values are not estimated.** Bars or points without a printed value are left out by policy.
-- **Results vary slightly between runs.** Sampling cannot be fixed on this API version; `eval --runs 3` measures it.
-- **The eval set has limits.** I wrote all 20 questions myself. Paraphrases test wording robustness, but they are not
-  real analyst traffic.
-- **Licensing.** PyMuPDF is AGPL-3.0. For a commercial deployment, buy the licence or swap in pypdfium2 + pdfplumber
-  (only `ingestion/` touches it).
+- A value from the right table but the wrong row or column passes the verifier, because the number
+  does occur in the cited table (2024's EBITDA quoted as 2025's, say). The cited row is shown to the
+  reader as the safeguard, and `tests/test_verification.py` documents the gap.
+- Layout: two-column pages are read left column first, which breaks on three columns or sidebars.
+  Tables without ruling lines come out as text, and the continuation rule needs the header row
+  repeated on the next page.
+- English only. Thai or Bahasa reports need multilingual embedding models.
+- Chart values that aren't printed are not estimated, on purpose.
+- Without an API key there is no vision model. Answers built on OCR-read figures are hedged, and OCR
+  merges words on the scan ("ScheduleC"), which hurts keyword search.
+- Answers vary a little between runs because sampling can't be fixed on this API version.
+  `--runs 3` shows how much.
+- PyMuPDF is AGPL-3.0. A commercial deployment needs the licence, or pypdfium2 and pdfplumber
+  instead (only `ingestion/` touches it).
 
 ## With another week
 
-1. **An approval queue for the IR team.** Analysts approve or edit each answer, and their edits become new eval cases.
-   This also gives the success metric for a pilot: the share of the weekly analyst questions answered with accepted
-   citations.
-2. **A bigger, sturdier evaluation.** Grow it from real analyst questions, add a second annotator, and gate CI on it,
-   with no regressions on should-not-answer items.
-3. **Cell-level grounding.** Cite table row and column, which closes the wrong-cell gap. Add per-sentence citation
-   checks.
-4. **Corpus features.** Questions across report years with period-aware retrieval; multilingual models; two-column
-   reading order; borderless tables.
-5. **Production hardening.** A container, SSO, rate limits, OpenTelemetry traces, cost alerts and an async ingestion
-   queue.
+1. An approval queue for the IR team: analysts approve or edit each answer, and every edit becomes
+   an eval case. That also gives a pilot its success metric, the share of weekly questions answered
+   with citations the team accepts.
+2. A bigger eval built from real analyst questions, with a second annotator, gating CI with zero
+   regressions allowed on should-not-answer items.
+3. Cell-level citations (row and column), which closes the wrong-cell gap above.
+4. Corpus features: period-aware retrieval across report years, multilingual models, better reading
+   order, borderless tables.
+5. Production basics: a container, SSO, rate limits, tracing, cost alerts and an ingestion queue.
 
 ## How I used AI tools
 
-I built this with Claude Code (Anthropic's coding agent, running Claude Opus 5.5), working as a pair programmer under
-my direction. I used it to:
-- read the brief and the PDF;
-- write most of the code, tests and documents;
-- run independent multi-agent reviews:
-  - one critiquing the design before implementation;
-  - one verifying every expected answer in the eval set against the PDF;
-  - an adversarial code review whose confirmed findings were fixed.
-
-Every number in this README comes from a command run in this repository. Where a result needs an API key that was not
-available, the README says so. I can explain and change any part of the code.
+I built this with Claude Code (Claude Opus 5.5) as a pair programmer, under my direction, and it
+wrote most of the code, tests and docs. I also used it for separate review passes: one critiquing
+the design before implementation, one checking every expected answer in the eval set against the
+PDF, and adversarial code reviews whose confirmed findings were fixed. Every number in this README
+comes from a command run in this repository, and I can explain and change any part of the code.
 
 ## Repository map
 
@@ -192,7 +240,8 @@ src/docintel/
   evaluation/  dataset.py · metrics.py · judge.py · runner.py · report.py
   config.py · models.py · llm.py · service.py · store.py · chunking.py · cli.py · api.py · web/index.html
 eval/questions.yaml · eval/results/        docs/EVALUATION.md · CUSTOMER_SUMMARY.md
-tests/                                     71 tests: unit, verifier mutations, LLM adapter (mocked HTTP), real-PDF integration, robustness, API, evaluation harness
+tests/                                     85 tests: unit, verifier mutations, mocked LLM adapter,
+                                           real-PDF integration, synthetic layouts, API, eval harness
 ```
 
 Quality gates: `uv run pytest`, `uv run ruff check`, `uv run mypy` (strict).
