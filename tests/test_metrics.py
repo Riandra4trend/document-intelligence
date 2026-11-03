@@ -25,6 +25,13 @@ def test_fact_matching_alternatives_ranges_and_percentages() -> None:
     assert fact_in("revenue of 2305", "2,305")
 
 
+def test_answer_facts_must_start_a_word() -> None:
+    limit = "2.0 times | 2.0x | 2x | two times"
+    assert not fact_in("Leverage was 1.72x", limit, word_start=True)  # "2x" inside "1.72x"
+    assert fact_in("well within the 2x limit", limit, word_start=True)
+    assert fact_in("lowest in November", "Nov", word_start=True)  # a prefix is still a match
+
+
 def _case(**overrides: object) -> EvalCase:
     fields: dict[str, object] = {
         "id": "t1",
@@ -96,6 +103,16 @@ def test_failure_stage_blames_the_earliest_broken_stage() -> None:
         failure_stage(case, refused, extracted=True, in_context=True, correct=False)
         == "wrong refusal"
     )
+
+
+def test_a_right_but_unverifiable_refusal_is_ungrounded_not_a_retrieval_miss() -> None:
+    # q18 in the first full run: a correct refusal that added "one of four countries", a count the
+    # verifier cannot find on the cited pages, while one evidence passage was not in context.
+    case = _case(accept_status=["not_found"], key_facts=["580"], conflict_required=False)
+    refusal = _answer("No exit: 580 staff remain [S1].", status=AnswerStatus.NOT_FOUND)
+    refusal.grounded = False
+    stage = failure_stage(case, refusal, extracted=True, in_context=False, correct=False)
+    assert stage == "ungrounded"
 
 
 def test_recall_counts_evidence_groups_found_in_any_chunk() -> None:

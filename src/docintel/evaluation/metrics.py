@@ -14,13 +14,19 @@ _RANGE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*\.\.\s*(\d+(?:\.\d+)?)\s*$")
 _PERCENTAGE = re.compile(r"(?<![A-Za-z\d.,])(\d{1,3}(?:,\d{3})*(?:\.\d+)?)\s*%")
 
 
-def fact_in(text: str, fact: str) -> bool:
+def fact_in(text: str, fact: str, *, word_start: bool = False) -> bool:
     """``fact`` may list alternatives ("Nov | November") or a numeric range ("1.70..1.72").
-    Numbers match by value ("2,305" == "2305", "94.0" == "94"); words case-insensitively."""
-    return any(_alternative_in(text, alternative.strip()) for alternative in fact.split("|"))
+    Numbers match by value ("2,305" == "2305", "94.0" == "94"); words case-insensitively.
+
+    ``word_start`` is for checking answers: a phrase must begin a word, so "2x" is not found in
+    "1.72x". Evidence is matched without it because OCR glues words ("outinScheduleC")."""
+    return any(
+        _alternative_in(text, alternative.strip(), word_start=word_start)
+        for alternative in fact.split("|")
+    )
 
 
-def _alternative_in(text: str, alternative: str) -> bool:
+def _alternative_in(text: str, alternative: str, *, word_start: bool) -> bool:
     if match := _RANGE.match(alternative):
         low, high = float(match.group(1)), float(match.group(2))
         return any(low <= float(number) <= high for number in extract_numbers(text))
@@ -29,7 +35,10 @@ def _alternative_in(text: str, alternative: str) -> bool:
         # "31%" must be a percentage in the text, not the 31 of "31 December".
         available = _percentages(text) if "%" in alternative else extract_numbers(text)
         return bool(wanted) and set(wanted) <= set(available)
-    return fold_for_matching(alternative) in fold_for_matching(text)
+    needle, haystack = fold_for_matching(alternative), fold_for_matching(text)
+    if not word_start:
+        return needle in haystack
+    return re.search(rf"(?<!\w){re.escape(needle)}", haystack) is not None
 
 
 def _percentages(text: str) -> list[str]:
@@ -82,19 +91,27 @@ def answer_correct(case: EvalCase, answer: Answer) -> bool:
 
     For questions that should not be answered, the reply must also be grounded: a polite refusal
     that slips in an unsupported figure ("about THB 6,240 million") is still a wrong answer."""
-    text = answer.text
     should_not_answer = AnswerStatus.ANSWERED not in case.accept_status
     return (
-        answer.status in case.accept_status
-        and all(fact_in(text, fact) for fact in case.key_facts)
-        and not any(fact_in(text, banned) for banned in case.must_not_include)
-        and (not case.conflict_required or bool(answer.conflicts))
+        right_behaviour(case, answer)
         and (not should_not_answer or answer.grounded)
         and (
             answer.status is AnswerStatus.NOT_FOUND
             or not case.evidence
             or cites_evidence(case, answer)
         )
+    )
+
+
+def right_behaviour(case: EvalCase, answer: Answer) -> bool:
+    """Everything about the reply except its grounding: status, key facts, no invented values, and
+    the conflict reported when one is required."""
+    text = answer.text
+    return (
+        answer.status in case.accept_status
+        and all(fact_in(text, fact, word_start=True) for fact in case.key_facts)
+        and not any(fact_in(text, banned, word_start=True) for banned in case.must_not_include)
+        and (not case.conflict_required or bool(answer.conflicts))
     )
 
 
@@ -117,11 +134,15 @@ def citation_page_precision(case: EvalCase, answer: Answer) -> float | None:
 def failure_stage(
     case: EvalCase, answer: Answer, *, extracted: bool, in_context: bool, correct: bool
 ) -> str | None:
-    """Attribute a wrong answer to the earliest pipeline stage that lost what it needed."""
+    """Attribute a wrong answer to the earliest pipeline stage that lost what it needed. A reply
+    that behaved correctly but failed verification is "ungrounded", whatever else was missing from
+    the context: it had what it needed and added a figure the cited pages do not support."""
     if correct:
         return None
     if case.needs_evidence and not extracted:
         return "extraction"
+    if right_behaviour(case, answer) and not answer.grounded:
+        return "ungrounded"
     if case.needs_evidence and not in_context:
         return "retrieval"
     if answer.status not in case.accept_status:
