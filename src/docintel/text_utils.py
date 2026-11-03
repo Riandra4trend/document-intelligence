@@ -21,7 +21,11 @@ _NUMBER_WORDS = {
     )
 }  # fmt: skip
 _NUMBER_OR_WORD = re.compile(rf"{_NUMBER}|\b(?P<word>{'|'.join(_NUMBER_WORDS)})\b", re.IGNORECASE)
-_LOOSE_NUMBER = r"(?<![\d.,])\d{1,3}(?:,\d{3})+(?:\.\d+)?|(?<![\d.,])\d+(?:\.\d+)?"
+# Loose start: a letter may touch the number ("on12December"), and so may a comma that follows a word
+# rather than a digit ("Warehouses,566,000sqm"). RapidOCR drops spaces like this on dense tiles and
+# scans. A digit or a digit-comma before it still means we are inside a longer number.
+_LOOSE_START = r"(?<![\d.])(?<!\d,)"
+_LOOSE_NUMBER = rf"{_LOOSE_START}\d{{1,3}}(?:,\d{{3}})+(?:\.\d+)?|{_LOOSE_START}\d+(?:\.\d+)?"
 _LOOSE_NUMBER_OR_WORD = re.compile(
     rf"{_LOOSE_NUMBER}|\b(?P<word>{'|'.join(_NUMBER_WORDS)})\b", re.IGNORECASE
 )
@@ -58,8 +62,9 @@ def extract_numbers(text: str, *, loose: bool = False) -> list[str]:
     are too common in ordinary prose to be treated as figures.
 
     By default a number glued to a preceding letter ("Q4", "CO2e") is a label, not a figure. With
-    ``loose`` it counts too: use that for *evidence*, where OCR glues words to numbers
-    ("exclude7%VAT"), never for the claims being checked."""
+    ``loose`` it counts too, as does one glued to a word by a comma: use that for *evidence*, where
+    OCR glues words to numbers ("exclude7%VAT", "Warehouses,566,000sqm"), never for the claims being
+    checked."""
     numbers: list[str] = []
     for match in (_LOOSE_NUMBER_OR_WORD if loose else _NUMBER_OR_WORD).finditer(text):
         word = match.group("word")

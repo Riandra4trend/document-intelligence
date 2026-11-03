@@ -114,6 +114,20 @@ def test_one_failing_page_does_not_fail_the_document(
     assert any(element.page == 5 for element in document.elements)  # later pages unaffected
 
 
+class BrokenTranscriber(EchoTranscriber):
+    def transcribe(self, region: VisualRegion, context: str) -> Transcript:
+        raise RuntimeError("onnxruntime session failed")
+
+
+def test_a_failing_fallback_does_not_fail_the_document(report_pdf: Path) -> None:
+    pipeline = IngestionPipeline(
+        profile_name="vision", transcriber=BrokenTranscriber(), fallback=BrokenTranscriber()
+    )
+    document = pipeline.run(report_pdf)
+    assert any("OCR fallback failed too" in warning for warning in document.record.warnings)
+    assert any(element.page == 4 for element in document.elements)  # text and tables survive
+
+
 def test_vector_chart_is_detected_and_captioned(tmp_path: Path) -> None:
     path = tmp_path / "vector_chart.pdf"
     with pymupdf.open() as doc:

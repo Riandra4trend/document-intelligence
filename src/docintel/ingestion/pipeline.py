@@ -254,25 +254,27 @@ class IngestionPipeline:
                 section=entry.section,
                 page_text=page_text[entry.page],
             )
+            region = visual.region
             try:
-                return transcriber.transcribe(visual.region, context)
-            except (
-                Exception
-            ) as exc:  # isolation boundary: one bad figure must not fail the document
-                logger.warning("Transcription failed for %s: %s", visual.region.region_id, exc)
-                reason = str(exc) if isinstance(exc, LLMError) else type(exc).__name__
-                if self._fallback is None:
-                    return Transcript(
-                        text="",
-                        label=None,
-                        method=transcriber.method,
-                        warnings=[
-                            f"Could not transcribe this {visual.region.kind.value} ({reason})."
-                        ],
-                    )
-                fallback = self._fallback.transcribe(visual.region, context)
-                note = f"Vision transcription failed ({reason}); OCR used instead."
-                return replace(fallback, warnings=[*fallback.warnings, note])
+                return transcriber.transcribe(region, context)
+            except Exception as exc:  # one bad figure must not fail the document
+                logger.warning("Transcription failed for %s: %s", region.region_id, exc)
+                reason = _failure_reason(exc)
+            if self._fallback is not None:
+                try:
+                    fallback = self._fallback.transcribe(region, context)
+                except Exception as exc:  # same boundary, or a broken OCR install aborts the run
+                    logger.warning("Fallback failed for %s: %s", region.region_id, exc)
+                    reason += f"; OCR fallback failed too ({_failure_reason(exc)})"
+                else:
+                    note = f"Vision transcription failed ({reason}); OCR used instead."
+                    return replace(fallback, warnings=[*fallback.warnings, note])
+            return Transcript(
+                text="",
+                label=None,
+                method=transcriber.method,
+                warnings=[f"Could not transcribe this {region.kind.value} ({reason})."],
+            )
 
         with ThreadPoolExecutor(max_workers=self._workers) as pool:
             results = list(pool.map(lambda pair: transcribe(*pair), visuals))
@@ -500,6 +502,10 @@ def _consolidate(warnings: Sequence[str]) -> list[str]:
             label = "Page" if len(unique) == 1 else "Pages"
             consolidated.append(f"{label} {', '.join(unique)}: {message}")
     return consolidated
+
+
+def _failure_reason(exc: Exception) -> str:
+    return str(exc) if isinstance(exc, LLMError) else type(exc).__name__
 
 
 def _has_broken_text_layer(page: pymupdf.Page) -> bool:

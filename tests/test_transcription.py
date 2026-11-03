@@ -4,6 +4,7 @@ import pymupdf
 
 from docintel.ingestion.transcription import (
     FigureTranscription,
+    OcrReader,
     VisionTranscriber,
     _group_into_rows,
     _unconfirmed_numbers,
@@ -34,6 +35,12 @@ def test_ocr_rows_tolerate_skewed_scans() -> None:
 def test_unconfirmed_numbers_flags_values_ocr_did_not_see() -> None:
     transcribed = "| Q3 | 2,105 |\n| Q4 | 2,305 |"
     assert _unconfirmed_numbers(transcribed, ocr_text="2,305 2025", context="") == ["2105"]
+
+
+def test_unconfirmed_numbers_accepts_values_ocr_glued_to_words() -> None:
+    ocr = "Warehouses,566,000sqm\nApprovedbytheBoardofDirectorson12December2025"
+    transcribed = "37 warehouses, 566,000 sqm. Approved on 12 December 2025."
+    assert _unconfirmed_numbers(transcribed, ocr_text=ocr, context="") == ["37"]
 
 
 def _region() -> VisualRegion:
@@ -80,3 +87,16 @@ def test_decorative_images_without_text_produce_nothing(tmp_path: Path) -> None:
         _region(), "context"
     )
     assert transcript.is_empty
+
+
+class BrokenOcr(OcrReader):
+    def read_rows(self, png: bytes) -> list[str]:
+        raise RuntimeError("onnxruntime session failed")
+
+
+def test_a_failed_cross_check_keeps_the_transcript_and_flags_its_numbers(tmp_path: Path) -> None:
+    llm = FakeLLM({FigureTranscription: lambda _: _transcription()})
+    vision = VisionTranscriber(llm, model="m", effort="low", cache_dir=tmp_path, ocr=BrokenOcr())
+    transcript = vision.transcribe(_region(), "context")
+    assert "2,305" in transcript.text
+    assert "2305" in transcript.unconfirmed_numbers

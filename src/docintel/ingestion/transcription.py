@@ -176,9 +176,13 @@ class VisionTranscriber:
         warnings = [f"Illegible: {item}" for item in transcription.illegible]
         unconfirmed: list[str] = []
         if self._ocr is not None:
-            unconfirmed = _unconfirmed_numbers(
-                text, "\n".join(self._ocr.read_rows(region.png)), context
-            )
+            try:
+                ocr_text = "\n".join(self._ocr.read_rows(region.png))
+            except Exception as exc:  # the cross-check is a safeguard; keep the transcript
+                logger.warning("OCR cross-check failed for %s: %s", region.region_id, exc)
+                warnings.append(f"OCR cross-check failed ({type(exc).__name__}).")
+                ocr_text = ""  # nothing confirmed, so every figure in it gets flagged below
+            unconfirmed = _unconfirmed_numbers(text, ocr_text, context)
             if unconfirmed:
                 warnings.append(
                     "Numbers not confirmed by OCR cross-check: " + ", ".join(unconfirmed)
@@ -268,7 +272,8 @@ def _title_from_rows(rows: list[str]) -> str | None:
 
 
 def _unconfirmed_numbers(transcribed: str, ocr_text: str, context: str) -> list[str]:
-    confirmed = set(extract_numbers(ocr_text)) | set(extract_numbers(context))
+    # OCR text and page context are evidence, so read them loosely: OCR glues words to numbers.
+    confirmed = set(extract_numbers(f"{ocr_text}\n{context}", loose=True))
     unconfirmed: list[str] = []
     for number in extract_numbers(transcribed):
         significant = len(number.replace(".", "")) >= 2
