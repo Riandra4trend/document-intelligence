@@ -166,7 +166,10 @@ class AnthropicLLM:
             cache_read_tokens=reported.cache_read_input_tokens or 0,
             cache_write_tokens=reported.cache_creation_input_tokens or 0,
         )
-        usage.cost_usd = estimate_cost_usd(response.model, usage)
+        # A dated snapshot id or a server-side fallback can come back as a model we have no price
+        # for; cost it as the model we asked for rather than reporting $0.
+        priced_as = response.model if response.model in _PRICES_PER_MTOK else model
+        usage.cost_usd = estimate_cost_usd(priced_as, usage)
         return LLMResult(
             output=parsed,
             usage=usage,

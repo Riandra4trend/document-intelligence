@@ -11,7 +11,7 @@ import pytest
 from pydantic import BaseModel
 
 from docintel.config import Settings
-from docintel.llm import AnthropicLLM, LLMError, text_block
+from docintel.llm import AnthropicLLM, LLMError, estimate_cost_usd, text_block
 
 
 class Verdict(BaseModel):
@@ -54,6 +54,12 @@ def test_valid_structured_output_is_parsed_and_costed() -> None:
     result = _call(_llm(json.dumps({"verdict": "ok"})))
     assert result.output == Verdict(verdict="ok")
     assert result.usage.cost_usd == pytest.approx((1_000 * 4 + 100 * 20) / 1_000_000)
+
+
+def test_an_unpriced_response_model_is_costed_as_the_requested_model() -> None:
+    result = _call(_llm(json.dumps({"verdict": "ok"}), model="claude-opus-5-5-20261101"))
+    assert result.usage.cost_usd > 0
+    assert result.usage.cost_usd == estimate_cost_usd("claude-opus-5-5", result.usage)
 
 
 def test_output_cut_off_at_max_tokens_is_an_llm_error() -> None:
