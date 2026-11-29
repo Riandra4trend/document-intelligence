@@ -1,13 +1,15 @@
-"""Typed seam over the Anthropic Messages API.
+"""Typed seam over the model providers: Claude (Anthropic Messages API) here, Gemini in `docintel.gemini`.
 
 Everything else depends on the `LLMClient` protocol, so tests run against a fake and the provider can be
-swapped without touching ingestion, generation or evaluation.
+swapped without touching ingestion, generation or evaluation. Content blocks use the Anthropic shape;
+the Gemini adapter translates them.
 """
 
 from __future__ import annotations
 
 import base64
 import logging
+import threading
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -17,8 +19,8 @@ import anthropic
 import pydantic
 from pydantic import BaseModel
 
-from docintel.config import Effort, Settings
-from docintel.errors import LLMError
+from docintel.config import API_KEY_ENV, Effort, Provider, Settings, provider_for
+from docintel.errors import ConfigurationError, LLMError
 from docintel.models import TokenUsage
 
 logger = logging.getLogger(__name__)
@@ -38,6 +40,15 @@ _PRICES_PER_MTOK: dict[str, tuple[float, float, float, float]] = {
     "claude-haiku-5-5": (0.10, 0.50, 0.01, 0.125),
     "claude-opus-5": (5.00, 25.00, 0.50, 6.25),
     "claude-opus-4-8": (5.00, 25.00, 0.50, 6.25),
+    # Gemini Developer API, Standard tier, November 2026. Output includes thinking tokens; implicit
+    # caching has no write charge. These are the prices after the introductory rates end (Argon and
+    # Carbon on 2026-12-01, 3.8 Flash on 2027-01-01), so costs before then are overstated, not hidden.
+    "gemini-4-argon": (4.00, 20.00, 0.20, 0.0),
+    "gemini-4-carbon": (4.00, 20.00, 0.20, 0.0),
+    "gemini-4-neon": (3.00, 15.00, 0.15, 0.0),
+    "gemini-4-hydrogen": (1.50, 7.50, 0.075, 0.0),
+    "gemini-3.8-flash": (1.50, 7.50, 0.15, 0.0),
+    "gemini-3.5-flash-lite": (0.30, 2.50, 0.03, 0.0),
 }
 
 
@@ -86,6 +97,12 @@ def _raise_for_stop_reason(payload: object, max_tokens: int) -> None:
         raise LLMError(f"The model declined the request (safety category: {category}).")
     if stop_reason == "max_tokens":
         raise LLMError(f"Model output was cut off at max_tokens={max_tokens}.")
+
+
+def priced_model(reported: str, requested: str) -> str:
+    """The model to cost a call as. A dated snapshot id or a server-side fallback can come back as a
+    model we have no price for; it is then costed as the model we asked for rather than as $0."""
+    return reported if reported in _PRICES_PER_MTOK else requested
 
 
 def estimate_cost_usd(model: str, usage: TokenUsage) -> float:
@@ -166,13 +183,64 @@ class AnthropicLLM:
             cache_read_tokens=reported.cache_read_input_tokens or 0,
             cache_write_tokens=reported.cache_creation_input_tokens or 0,
         )
-        # A dated snapshot id or a server-side fallback can come back as a model we have no price
-        # for; cost it as the model we asked for rather than reporting $0.
-        priced_as = response.model if response.model in _PRICES_PER_MTOK else model
-        usage.cost_usd = estimate_cost_usd(priced_as, usage)
+        usage.cost_usd = estimate_cost_usd(priced_model(response.model, model), usage)
         return LLMResult(
             output=parsed,
             usage=usage,
             model=response.model,
             latency_ms=(time.perf_counter() - started) * 1000,
         )
+
+
+class RoutingLLM:
+    """`LLMClient` that sends each request to the provider serving its model (see `provider_for`).
+
+    A provider's client is created on first use, so a Claude-only setup never loads the Gemini SDK and
+    a missing key is reported for the model that needs it.
+    """
+
+    def __init__(
+        self, settings: Settings, clients: dict[Provider, LLMClient] | None = None
+    ) -> None:
+        self._settings = settings
+        self._clients: dict[Provider, LLMClient] = dict(clients or {})
+        self._lock = threading.Lock()  # vision transcription calls in parallel
+
+    def structured(
+        self,
+        *,
+        system: str,
+        content: Sequence[ContentBlock],
+        output_type: type[OutputT],
+        model: str,
+        effort: Effort,
+        max_tokens: int = 16_000,
+    ) -> LLMResult[OutputT]:
+        return self._client_for(model).structured(
+            system=system,
+            content=content,
+            output_type=output_type,
+            model=model,
+            effort=effort,
+            max_tokens=max_tokens,
+        )
+
+    def _client_for(self, model: str) -> LLMClient:
+        provider = provider_for(model)
+        with self._lock:
+            client = self._clients.get(provider)
+            if client is None:
+                if not self._settings.has_key(provider):
+                    raise ConfigurationError(
+                        f"Model {model!r} needs {API_KEY_ENV[provider]}; set it in .env "
+                        "(see .env.example)."
+                    )
+                client = self._clients[provider] = self._create(provider)
+            return client
+
+    def _create(self, provider: Provider) -> LLMClient:
+        if provider == "gemini":
+            from docintel.gemini import GeminiLLM
+
+            return GeminiLLM(self._settings)
+        return AnthropicLLM(self._settings)

@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-from docintel.config import IngestionProfile, RetrievalMode
+from docintel.config import IngestionProfile, RetrievalMode, provider_for
 from docintel.errors import DocIntelError
 from docintel.evaluation import metrics
 from docintel.evaluation.dataset import EvalCase, load_cases
@@ -95,11 +95,14 @@ def run_evaluation(
         elif config.answers and services:
             profile = next(p for p in _ANSWER_PROFILE_PREFERENCE if p in services)
             run.info.answer_profile, run.info.answer_model = profile.value, settings.answer_model
+            judge_ready = settings.has_key(provider_for(settings.judge_model))
+            if config.judge and not judge_ready:
+                run.notes.append(f"Judge skipped: no API key for {settings.judge_model}.")
             judge = (
                 Judge(
                     services[profile].llm, model=settings.judge_model, effort=settings.judge_effort
                 )
-                if config.judge
+                if config.judge and judge_ready
                 else None
             )
             for arm in config.arms:

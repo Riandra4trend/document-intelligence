@@ -36,7 +36,7 @@ first run on this same set.
 
 ```bash
 uv sync                                                               # Python 3.12 environment
-cp .env.example .env                                                  # then set ANTHROPIC_API_KEY
+cp .env.example .env                                                  # then set ANTHROPIC_API_KEY or GEMINI_API_KEY
 uv run docintel ingest data/Kirana_Logistics_Annual_Report_2025.pdf  # prints what each page produced
 uv run docintel ask "How many electric trucks did Kirana add in 2025?"
 uv run docintel serve                                                 # web UI at http://127.0.0.1:8000
@@ -50,6 +50,11 @@ uv run docintel serve                                                 # web UI a
   would be sent to the model.
 - `docintel chat` handles follow-up questions, `docintel docs` lists what is ingested, and
   `ask --json` prints the whole answer object.
+- With only `GEMINI_API_KEY` set, Gemini (`gemini-4-argon`) answers, reads the visuals and judges.
+  With both keys Claude stays the default; `DOCINTEL_LLM_PROVIDER=gemini` switches. Any model can be
+  set on its own (`DOCINTEL_VISION_MODEL=gemini-3.8-flash`), and each request goes to the provider
+  its model id belongs to. The results above were measured with Claude only; run `docintel eval`
+  to measure a Gemini setup before relying on it.
 
 ## How it works
 
@@ -65,7 +70,7 @@ flowchart LR
   E --> C["Structure-aware chunks"]
   C --> R["Hybrid retrieval: BM25 + dense (bge-small), RRF, top-6"]
   R --> X["Context: + table siblings, + tables beside prose, + errata"]
-  X --> G["Claude: structured answer (status, [S#] citations with quotes, conflicts, calculation)"]
+  X --> G["Claude or Gemini: structured answer (status, [S#] citations with quotes, conflicts, calculation)"]
   G --> Y["Deterministic verifier: quotes, numbers, arithmetic"]
   Y --> A["Answer + verified citations + audit log"]
 ```
