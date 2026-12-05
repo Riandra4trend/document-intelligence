@@ -22,7 +22,7 @@ from docintel.ingestion.transcription import (
     Transcriber,
     VisionTranscriber,
 )
-from docintel.llm import AnthropicLLM, LLMClient
+from docintel.llm import AnthropicLLM, GeminiLLM, LLMClient
 from docintel.models import Answer, Chunk, ConversationTurn, DocumentRecord, RetrievedChunk
 from docintel.retrieval import (
     Embedder,
@@ -63,11 +63,15 @@ class DocIntel:
     @property
     def llm(self) -> LLMClient:
         if self._llm is None:
+            gemini = self.settings.provider == "gemini"
             if not self.settings.has_llm_credentials:
-                raise ConfigurationError(
-                    "No Anthropic credentials found. Set ANTHROPIC_API_KEY in .env (see .env.example)."
+                name, var = (
+                    ("Gemini", "GEMINI_API_KEY") if gemini else ("Anthropic", "ANTHROPIC_API_KEY")
                 )
-            self._llm = AnthropicLLM(self.settings)
+                raise ConfigurationError(
+                    f"No {name} credentials found. Set {var} in .env (see .env.example)."
+                )
+            self._llm = GeminiLLM(self.settings) if gemini else AnthropicLLM(self.settings)
         return self._llm
 
     def with_home(self, home: Path) -> DocIntel:

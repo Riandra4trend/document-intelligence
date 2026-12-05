@@ -48,6 +48,9 @@ uv run docintel serve                                                 # web UI a
   makes no API calls at all.
 - Without an API key, ingestion falls back to local OCR and `ask --no-llm` shows the passages that
   would be sent to the model.
+- Gemini works as an alternative provider: set `GEMINI_API_KEY` (and `DOCINTEL_LLM_PROVIDER=gemini`
+  if an Anthropic key is also set). Model settings left unset default to `gemini-3.8-flash`. The
+  results above were measured with Claude only.
 - `docintel chat` handles follow-up questions, `docintel docs` lists what is ingested, and
   `ask --json` prints the whole answer object.
 

@@ -7,10 +7,14 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, SecretStr
+from pydantic import AliasChoices, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 Effort = Literal["low", "medium", "high", "xhigh", "max"]
+Provider = Literal["anthropic", "gemini"]
+
+# Used for any model setting left unset when the active provider is Gemini.
+GEMINI_DEFAULT_MODEL = "gemini-3.8-flash"
 
 
 class IngestionProfile(StrEnum):
@@ -46,6 +50,11 @@ class Settings(BaseSettings):
     # folders, which can exceed the Windows 260-character path limit under a long project path.
     models_dir: Path = Path.home() / ".cache" / "docintel" / "models"
     anthropic_api_key: SecretStr | None = Field(default=None, validation_alias="ANTHROPIC_API_KEY")
+    gemini_api_key: SecretStr | None = Field(
+        default=None, validation_alias=AliasChoices("GEMINI_API_KEY", "GOOGLE_API_KEY")
+    )
+    # "auto" uses Anthropic when its credentials are present, otherwise Gemini.
+    llm_provider: Literal["auto", "anthropic", "gemini"] = "auto"
 
     # Models. Thinking is always on for these models; effort is the depth/cost control.
     answer_model: str = "claude-opus-5-5"
@@ -75,11 +84,38 @@ class Settings(BaseSettings):
     top_k: int = 6
     rrf_k: int = 60
 
+    @model_validator(mode="after")
+    def _default_models_for_provider(self) -> Settings:
+        if self.provider == "gemini":
+            for name in ("answer_model", "vision_model", "judge_model"):
+                if name not in self.model_fields_set:
+                    setattr(self, name, GEMINI_DEFAULT_MODEL)
+        return self
+
     @property
-    def has_llm_credentials(self) -> bool:
+    def has_anthropic_credentials(self) -> bool:
         key = self.anthropic_api_key
         has_key = key is not None and bool(key.get_secret_value().strip())
         return has_key or bool(os.environ.get("ANTHROPIC_AUTH_TOKEN", "").strip())
+
+    @property
+    def has_gemini_credentials(self) -> bool:
+        key = self.gemini_api_key
+        return key is not None and bool(key.get_secret_value().strip())
+
+    @property
+    def provider(self) -> Provider:
+        if self.llm_provider != "auto":
+            return self.llm_provider
+        if self.has_anthropic_credentials or not self.has_gemini_credentials:
+            return "anthropic"
+        return "gemini"
+
+    @property
+    def has_llm_credentials(self) -> bool:
+        if self.provider == "gemini":
+            return self.has_gemini_credentials
+        return self.has_anthropic_credentials
 
     def resolve_profile(self, requested: IngestionProfile | None = None) -> IngestionProfile:
         profile = requested or self.ingestion_profile

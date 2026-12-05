@@ -60,6 +60,8 @@ def test_blank_api_key_means_no_credentials(
 ) -> None:
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     monkeypatch.delenv("ANTHROPIC_AUTH_TOKEN", raising=False)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
     env_file = tmp_path / ".env"
     env_file.write_text("ANTHROPIC_API_KEY=\n", encoding="utf-8")  # as copied from .env.example
     settings = Settings(_env_file=env_file)  # type: ignore[call-arg]
